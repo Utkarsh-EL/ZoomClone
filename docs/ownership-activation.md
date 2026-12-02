@@ -11,7 +11,7 @@ npm test
 npm run typecheck
 ```
 
-`test:recovery` builds the helper and provisions an isolated persistent PostgreSQL lab. It runs the eleven storage/fault checks followed by the recovery integration tests. Only owned processes and Compose services are stopped; database volumes and per-helper stores/traces under `.local/` remain available. `scripts/recovery-step.ts` is a bounded crash-evidence child, not a production runtime. Credentials remain in ignored lab files/environment, outside evidence summaries.
+`test:recovery` builds the helper and provisions an isolated persistent PostgreSQL lab. It runs the eleven storage/fault checks followed by the recovery integration tests. Only owned processes and Compose services are stopped, and the lab's database volume is removed; per-helper stores/traces under `.local/` remain available. `scripts/recovery-step.ts` is a bounded crash-evidence child, not a production runtime. Credentials remain in ignored lab files/environment, outside evidence summaries.
 
 ## Activation stages
 

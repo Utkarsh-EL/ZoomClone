@@ -1,5 +1,7 @@
 # Distributed meeting redesign handoff
 
+**Status: feature work is closed.** The admin/client application described below was dropped before any increment started. Its plan, preparation brief and visual drafts were removed and remain in Git history. Do not resume it. The remaining Milestone 5 work is the final report and the video. The [README](../../../README.md) is the entry point; everything below is a historical record, and its links to the removed files no longer resolve.
+
 Date: 2026-11-26
 Current continuation authority: **implementation plan prepared for review; no app changes authorized yet.** The persistent demo implementation goal below is complete. The user tried it, says it appears to work, and now wants a different admin/client experience, with careful attention to remaining credits. The planning checkpoint below supersedes older instructions to repeat planning/design or continue completed implementation. No push/merge/deployment.
 

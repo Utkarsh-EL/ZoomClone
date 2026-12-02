@@ -15,7 +15,7 @@ npm test
 npm run typecheck
 ```
 
-`test:storage` creates its own Compose project, loopback port, random database credential, stable cluster UUID, and persistent named volume. It waits for a real database health check, runs seven storage cases and four fault/inspection cases, then stops only that project's containers. Volumes remain for inspection. The pinned image is PostgreSQL 18.7 Bookworm with a digest in `compose.yaml`; `fsync` and `synchronous_commit` remain enabled.
+`test:storage` creates its own Compose project, loopback port, random database credential, stable cluster UUID, and persistent named volume. It waits for a real database health check, runs seven storage cases and four fault/inspection cases, then stops only that project's containers and removes its volume. The pinned image is PostgreSQL 18.7 Bookworm with a digest in `compose.yaml`; `fsync` and `synchronous_commit` remain enabled.
 
 The [recorded result](../evidence/storage_run/result.json) contains measured fault timings. Runtime lab files are under `.local/storage-labs/zoom-storage-<id>/`: `lab.json`, private `lab.env`, and `result.json`. Credentials are never included in committed evidence.
 

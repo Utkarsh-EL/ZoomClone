@@ -13,7 +13,7 @@ npm run test:coordinator
 npm run test:runtimes
 ```
 
-`test:runtimes` builds the helper, provisions an isolated persistent PostgreSQL lab, and runs storage, storage-fault, ownership-recovery and remote-runtime process tests. Only owned children/services are stopped. Volumes and helper traces remain under ignored `.local/` directories. The participant commands in the runtime test use an IPC evidence fixture; production runtime listeners expose only status and preparation.
+`test:runtimes` builds the helper, provisions an isolated persistent PostgreSQL lab, and runs storage, storage-fault, ownership-recovery and remote-runtime process tests. Only owned children/services are stopped. The lab's database volume is removed; helper traces remain under ignored `.local/` directories. The participant commands in the runtime test use an IPC evidence fixture; production runtime listeners expose only status and preparation.
 
 ## Runtime and worker composition
 
