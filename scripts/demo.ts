@@ -32,6 +32,9 @@ async function serve(root: string) {
     const work = mutation.then(async () => {
       if (stopping || stack.phase !== "running") throw new Error("DEMO_NOT_RUNNING");
       if (route === "/fail-runtime") return stack.failRuntime();
+      if (route === "/fail-helper") return stack.failHelper();
+      if (route === "/restart-helper") return stack.restartHelper();
+      if (route === "/lookup") return stack.lookup();
       const crash = /^\/fail-participant\/(Alice|Bob|Charlie|Outsider)$/.exec(route);
       if (crash) return stack.failParticipant(crash[1]);
       const match = /^\/(restart-participant|new-participant)\/(Alice|Bob|Charlie|Outsider)$/.exec(route);
@@ -112,15 +115,19 @@ async function main() {
     status = status ? await demoRequest(root, "stop") : { ...(await readJSON(join(root, "last-stop.json")) ?? {}), phase: "stopped", root };
   }
   else if (action === "open") { if (!status) throw new Error("DEMO_NOT_RUNNING"); openPages(status); }
-  else if (action === "fail-runtime") { if (!status) throw new Error("DEMO_NOT_RUNNING"); status = await demoRequest(root, "fail-runtime"); }
+  else if (["fail-runtime", "fail-helper", "restart-helper", "lookup"].includes(action)) {
+    if (!status) throw new Error("DEMO_NOT_RUNNING"); status = await demoRequest(root, action);
+    if (action === "lookup") { console.log(JSON.stringify(status, null, args.includes("--json") ? 0 : 2)); return; }
+  }
   else if (["restart-participant", "new-participant", "fail-participant"].includes(action) && positional.length === 1) {
     if (!status) throw new Error("DEMO_NOT_RUNNING"); status = await demoRequest(root, `${action}/${positional[0]}`);
     if (!args.includes("--no-open")) openPages({ participants: status.participants.filter((p: any) => p.name === positional[0]) });
-  } else throw new Error("Usage: demo.ts start|status|stop|open|fail-runtime|restart-participant <Name>|new-participant <Name> [--json] [--no-open]");
+  } else throw new Error("Usage: demo.ts start|status|stop|open|lookup|fail-runtime|fail-helper|restart-helper|fail-participant <Name>|restart-participant <Name>|new-participant <Name> [--json] [--no-open]");
   if (args.includes("--json")) console.log(JSON.stringify(status));
   else {
     console.log(`Demo ${status.phase}${status.ready ? " · ready" : ""}. State: ${root}`);
     if (status.generation) console.log(`Meeting assignment generation ${status.generation}. Helpers ${status.helpers}/3 · discovery ${status.discoveryPeers}/4 · runtimes ${status.runtimes}/2 · media ${status.media}.`);
+    for (const r of status.replicas ?? []) console.log(`Raft replica ${r.helper}: ${r.role}${r.term === undefined ? "" : ` · term ${r.term} · applied ${r.applied} · commit ${r.commit}`}`);
     for (const p of status.participants ?? []) console.log(`${p.name}: ${p.connection}${p.left ? " · use new-participant to return with a new identity" : ""}${p.url && !p.left ? " · " + p.url : ""}`);
     for (const error of status.cleanupErrors ?? []) console.log("Cleanup incomplete: " + error);
     if (status.startupError) console.log("Startup failed: " + status.startupError);

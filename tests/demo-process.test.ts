@@ -31,6 +31,13 @@ test("demo controls start, status, runtime failover, participant recovery, shutd
     const generation = started.generation;
     const recovered = await command("fail-runtime"); assert.equal(recovered.ready, true); assert.ok(recovered.generation > generation);
     assert.deepEqual(recovered.participants.map((p: any) => p.participantId), identities);
+    const lookup = await command("lookup"); assert.equal(lookup.peers, 4); assert.equal(lookup.hint.value.helpers.length, 3);
+    const leader = (r: any) => r.replicas.find((x: any) => x.role === "Leader")?.helper;
+    const elected = await command("fail-helper"); assert.equal(elected.ready, true); assert.equal(elected.helpers, 2);
+    assert.ok(leader(elected)); assert.notEqual(leader(elected), leader(recovered)); assert.equal(elected.generation, recovered.generation);
+    await assert.rejects(command("fail-helper"), /NO_SPARE_HELPER/);
+    const rejoined = await command("restart-helper"); assert.equal(rejoined.ready, true); assert.equal(rejoined.helpers, 3);
+    const commit = Math.max(...elected.replicas.map((x: any) => x.commit ?? 0)); assert.ok(rejoined.replicas.every((x: any) => x.applied >= commit));
     const crashed = await command("fail-participant", "Bob"); assert.equal(crashed.ready, false);
     const restarted = await command("restart-participant", "Bob"); assert.equal(restarted.ready, true);
     assert.deepEqual(restarted.participants.map((p: any) => p.participantId), identities);

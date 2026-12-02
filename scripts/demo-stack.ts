@@ -17,6 +17,8 @@ import { loadDemoState, people, secret, writeJSON, type DemoState } from "./demo
 import { SessionJournal } from "../client/session-journal.ts";
 import { prepareDemoJournal, verifyDemoJournal } from "./demo-journal.ts";
 import { boundedCommand } from "./bounded-command.ts";
+import { DiscoveryClient } from "../coordination/discovery-client.ts";
+import { discoveryId, toHex } from "../coordination/discovery-id.ts";
 
 type Runtime = { process: DemoChild; remote: RemoteRuntime; route: { runtimeId: string; incarnation: string; address: string; token: string } };
 export class DemoStack {
@@ -81,16 +83,7 @@ export class DemoStack {
       const runtimeURL = new URL(this.storage.url); runtimeURL.username = "zoom_runtime"; runtimeURL.password = state.runtimePassword;
       this.pool = createPool(runtimeURL.href); this.store = new MeetingStore(this.db, this.pool);
       const bootstrap = join(this.root, "bootstrap.json"); await writeJSON(bootstrap, state.helpers.map(({ id, address }) => ({ id, address })));
-      for (const [i, h] of state.helpers.entries()) {
-        this.check();
-        const dataDir = join(this.root, `helper-${i + 1}`);
-        const exists = await stat(dataDir).then(() => true, e => { if (e.code === "ENOENT") return false; throw e; });
-        if (h.initialized && !exists) throw new Error("HELPER_DATA_MISSING_RESTORE_REQUIRED");
-        const args = ["--cluster", state.clusterId, "--id", h.id, "--listen", h.address, "--data", dataDir, ...(!exists ? ["--new", "--bootstrap", bootstrap] : [])];
-        const process = new DemoChild(helperPath, args, { ZOOM_CLUSTER_TOKEN: state.helperToken }, join(this.root, "logs", `helper-${i + 1}-${this.runId}.jsonl`));
-        const client = new HelperClient({ clusterId: state.clusterId, nodeId: state.controllerId, helperId: h.id, address: h.address, token: state.helperToken, timeoutMs: 1000 });
-        this.helpers.push({ process, client }); await process.event("helper.started"); h.initialized = true; await this.save();
-      }
+      for (const i of state.helpers.keys()) { this.check(); await this.startHelper(i); }
       await this.leader(); this.check();
       const helperRoutes = state.helpers.map(h => ({ helperId: h.id, address: h.address }));
       for (let i = 0; i < 4; i++) {
@@ -140,6 +133,23 @@ export class DemoStack {
       this.phase = "running";
       await this.waitReady();
     } catch (error) { this.failure = error instanceof Error ? error.message : "DEMO_STARTUP_FAILED"; this.phase = "failed"; throw error; }
+  }
+  private async startHelper(i: number) {
+    const state = this.state!, h = state.helpers[i], dataDir = join(this.root, `helper-${i + 1}`);
+    const exists = await stat(dataDir).then(() => true, e => { if (e.code === "ENOENT") return false; throw e; });
+    if (h.initialized && !exists) throw new Error("HELPER_DATA_MISSING_RESTORE_REQUIRED");
+    const args = ["--cluster", state.clusterId, "--id", h.id, "--listen", h.address, "--data", dataDir, ...(!exists ? ["--new", "--bootstrap", join(this.root, "bootstrap.json")] : [])];
+    const process = new DemoChild(helperPath, args, { ZOOM_CLUSTER_TOKEN: state.helperToken }, join(this.root, "logs", `helper-${i + 1}-${this.runId}.jsonl`));
+    const client = new HelperClient({ clusterId: state.clusterId, nodeId: state.controllerId, helperId: h.id, address: h.address, token: state.helperToken, timeoutMs: 1000 });
+    this.helpers[i] = { process, client }; await process.event("helper.started"); h.initialized = true; await this.save();
+  }
+  /** One row per Raft replica. Equal applied indexes mean equal metadata. */
+  private replicas() {
+    return Promise.all(this.helpers.map(async (h, i) => {
+      if (!h.process.alive) return { helper: i + 1, role: "stopped" };
+      try { const s = await h.client.call<HelperStatus>("status"); return { helper: i + 1, role: s.role, term: s.term, applied: s.applied, commit: s.commit }; }
+      catch { return { helper: i + 1, role: "unreachable" }; }
+    }));
   }
   private discoveryOptions() { return { bootstraps: this.discovery.slice(0, 2).map(d => d.address), token: this.state!.discoveryToken, timeoutMs: 2000 }; }
   private async leader() {
@@ -233,7 +243,7 @@ export class DemoStack {
     const media = this.mediaAddress ? await this.mediaRunning() : false;
     const ready = this.phase === "running" && active && media && participants.length === 4 && participants.every(p => p.connection === "connected" || p.left);
     return { phase: this.phase, ready, runId: this.runId, clusterId: state?.clusterId, meetingId: state?.meetingId, generation, owner,
-      helpers: this.helpers.filter(h => h.process.alive).length, discoveryPeers: this.discovery.filter(d => d.process.alive).length,
+      helpers: this.helpers.filter(h => h.process.alive).length, replicas: await this.replicas(), discoveryPeers: this.discovery.filter(d => d.process.alive).length,
       runtimes: this.runtimes.filter(r => r.process.alive).length, media: media ? "listening" : "unavailable", participants,
       dependencyError, cleanupErrors: this.cleanup, recoveredCrashes: this.recoveredCrashes, startupError: this.phase === "failed" ? this.failure : null, observedAt: new Date().toISOString(), root: this.root };
   }
@@ -244,6 +254,30 @@ export class DemoStack {
     if (this.runtimes.filter(r => r.process.alive).length < 2) throw new Error("NO_SPARE_RUNTIME_RESTART_DEMO_FIRST");
     await runtime.process.stop(false);
     return until("takeover after runtime crash", async () => { const status = await this.status(); return status.ready && status.generation > before.generation ? status : undefined; }, 30000);
+  }
+  /** Crashes the Raft leader. Two of three replicas keep quorum and elect a successor. */
+  async failHelper() {
+    if (this.helpers.some(h => !h.process.alive)) throw new Error("NO_SPARE_HELPER_RESTART_HELPER_FIRST");
+    const leader = await this.leader(), before = (await leader.call<HelperStatus>("status")).id;
+    await this.helpers.find(h => h.client === leader)!.process.stop(false);
+    return until("election after helper crash", async () => {
+      const next = await this.leader(); if ((await next.call<HelperStatus>("status")).id === before) return undefined;
+      const status = await this.status(); return status.ready ? status : undefined;
+    }, 30000);
+  }
+  /** Restarts stopped replicas on their retained logs and waits for them to catch up. */
+  async restartHelper() {
+    const target = Math.max(0, ...(await this.replicas()).map(r => r.commit ?? 0));
+    for (const [i, h] of this.helpers.entries()) if (!h.process.alive) await this.startHelper(i);
+    return until("restarted helper catch-up", async () => {
+      const status = await this.status(); return status.ready && status.replicas.every(r => (r.applied ?? -1) >= target) ? status : undefined;
+    }, 30000);
+  }
+  /** A real Chord lookup through the discovery ring for the coordinator service record. */
+  async lookup() {
+    const state = this.state!, id = discoveryId(state.clusterId, "service", "coordinators");
+    const client = new DiscoveryClient({ identity: { clusterId: state.clusterId, nodeId: state.controllerId, incarnation: this.runId }, ...this.discoveryOptions() });
+    return { namespace: "service", name: "coordinators", key: toHex(id), peers: this.discovery.filter(d => d.process.alive).length, hint: await client.lookup("service", "coordinators") };
   }
   async restartParticipant(name: string, fresh = false) {
     if (!(people as readonly string[]).includes(name)) throw new Error("UNKNOWN_DEMO_PARTICIPANT");
