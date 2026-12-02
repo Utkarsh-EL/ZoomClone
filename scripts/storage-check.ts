@@ -43,5 +43,5 @@ try {
   console.error(error instanceof Error ? error.message : error);
   process.exitCode = 1;
 } finally {
-  if (started) lab.stop();
+  if (started) lab.stop(true);
 }

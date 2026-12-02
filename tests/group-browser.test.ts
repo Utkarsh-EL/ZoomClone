@@ -37,6 +37,8 @@ test("four browser sessions demonstrate private group membership pub/sub, earlie
     const remote = new RemoteRuntime({ ...identity, identity, runtimeId, incarnation, address: runtime.address, token, timeoutMs: 800 });
     await until("group runtime registered", async () => await remote.available() ? true : undefined);
     const meetingId = randomUUID();
+    // LeaderRoute sends writes to the last helper that answered a barrier read.
+    await helper.call("read");
     await helper.call("apply", { command: { id: randomUUID(), kind: "reserve", meetingId, code: "group-demo" } });
     const controller = new RecoveryController(helpers.connection(await helpers.leader()), store, { clusterId: storage.clusterId, suspicionMs: 1500 });
     await until("group meeting ready", async () => await controller.tick(meetingId, await availableRuntimes([remote])) === "READY" ? true : undefined);
@@ -99,6 +101,6 @@ test("four browser sessions demonstrate private group membership pub/sub, earlie
     await writeFile(join(evidenceRoot, "result.json"), JSON.stringify({ storageLab: storage.project, checks: ["four distinct sessions", "advanced meeting cursor", "explicit invitations", "earlier history", "multiple subscribers", "outsider payload exclusion", "shared CLI and reload", "leave stops future access", "retained local history", "desktop/mobile fit"] }, null, 2));
   } finally {
     await browser?.close(); await Promise.allSettled(participants.map(p => p.close()));
-    await runtime?.close(); await pool?.end(); await db?.close(); await helpers?.stop(); storage.stop();
+    await runtime?.close(); await pool?.end(); await db?.close(); await helpers?.stop(); storage.stop(true);
   }
 });

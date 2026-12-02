@@ -113,6 +113,8 @@ test("group reads and leave serialize on the meeting fence, preventing a later a
     const reading = f.store.readGroup(f.auth, alice, create.id, 0, 16).then(p => { finished = true; return p; });
     // Observe an actual SQL lock waiter rather than treating elapsed time as ordering evidence.
     for (let i = 0; i < 100; i++) {
+      // This connection holds an open transaction, which would otherwise keep reading its first activity snapshot.
+      await lock.query("SELECT pg_stat_clear_snapshot()");
       const waiting = await lock.query("SELECT count(*)::int AS n FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '%zoom.meeting_fences%' AND pid<>pg_backend_pid()");
       if (waiting.rows[0].n) break;
       if (i === 99) assert.fail("group read did not wait for the meeting fence");

@@ -229,7 +229,7 @@ test(
         volumeRetained: true,
       });
     } finally {
-      failed.stop();
+      failed.stop(true);
     }
   },
 );

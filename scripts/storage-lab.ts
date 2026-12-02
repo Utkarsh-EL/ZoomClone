@@ -7,7 +7,7 @@ import { projectRoot } from "./coordinator-build.ts";
 import { UUID_PATTERN } from "../coordination/wire.ts";
 export type DockerRunner = (args: string[], env?: Record<string, string>) => Promise<string>;
 
-/** Owns only this Compose project. Shutdown deliberately retains the volume. */
+/** Owns only this Compose project. Shutdown retains the volume unless the caller asks to remove it. */
 export class StorageLab {
   readonly clusterId: string;
   readonly project: string;
@@ -174,7 +174,7 @@ SQL`;
     );
     return { containerId, applicationName };
   }
-  stop(): void {
+  stop(removeVolume = false): void {
     const holders = this.docker([
       "ps",
       "--all",
@@ -191,7 +191,8 @@ SQL`;
         throw new Error("Unexpected container ID");
       this.docker(["rm", "--force", ...holders]);
     }
-    this.compose(["down", "--timeout", "5"]);
+    // Disposable test labs pass true; the demo keeps its volume so stop/start can resume.
+    this.compose(["down", "--timeout", "5", ...(removeVolume ? ["--volumes"] : [])]);
   }
   /** Async bounded runner lets a supervisor continue serving status/stop while
    * Docker is busy. The ordinary evidence-runner interface stays unchanged. */

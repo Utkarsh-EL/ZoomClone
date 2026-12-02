@@ -258,6 +258,6 @@ test("two native browsers exchange SFU capture under SQL/runtime and local lease
     await Promise.allSettled(participants.map(agent => agent.close()));
     await Promise.allSettled([runtime?.close(), successor?.close()]); await Promise.allSettled(cuts.map(cut => cut.close()));
     await helpers?.stop(); await pool?.end(); await db?.close();
-    if (container) storage.docker(["rm", "--force", name]); storage.stop();
+    if (container) storage.docker(["rm", "--force", name]); storage.stop(true);
   }
 });
