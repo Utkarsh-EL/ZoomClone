@@ -58,8 +58,8 @@ export class RemoteRuntime implements Candidate {
     this.runtimeId = options.runtimeId; this.incarnation = options.incarnation;
   }
   get logicalTime(): number { return this.wire.logicalTime; }
-  private async call(operation: "status" | "prepare", owner?: Owner): Promise<unknown> {
-    const packet = this.wire.request({ operation, runtimeId: this.runtimeId, incarnation: this.incarnation, ...(owner ? { owner } : {}) });
+  private async call(operation: "status" | "prepare" | "media-route" | "media-unroute", owner?: Owner, extra: Record<string, unknown> = {}): Promise<unknown> {
+    const packet = this.wire.request({ operation, runtimeId: this.runtimeId, incarnation: this.incarnation, ...(owner ? { owner } : {}), ...extra });
     let response: Response;
     try {
       response = await fetch(this.url, { method: "POST", redirect: "error", headers: {
@@ -75,6 +75,17 @@ export class RemoteRuntime implements Candidate {
   async available(): Promise<boolean> {
     try { const result = await this.call("status"); return object(result) && result.registered === true; }
     catch { return false; }
+  }
+  /** Supervisor-only: install one meeting's SFU room capability. Idempotent. */
+  async installMediaRoute(route: MediaRouteInput): Promise<boolean> {
+    const result = await this.call("media-route", undefined, { route });
+    if (!object(result) || typeof result.installed !== "boolean") throw new ProtocolError("Invalid media route reply");
+    return result.installed;
+  }
+  async removeMediaRoute(meetingId: string): Promise<boolean> {
+    const result = await this.call("media-unroute", undefined, { meetingId });
+    if (!object(result) || typeof result.removed !== "boolean") throw new ProtocolError("Invalid media route reply");
+    return result.removed;
   }
   async prepare(input: Owner): Promise<void> {
     const owner = { ...input };
@@ -120,9 +131,15 @@ function readRequest(request: IncomingMessage): Promise<unknown> {
 }
 
 type RuntimeEndpoint = Pick<RuntimeAgent, "prepare" | "registered"> & { identity: Pick<RuntimeAgent["identity"], "clusterId" | "runtimeId" | "incarnation"> };
+export interface MediaRouteInput { meetingId: string; address: string; nodeId: string; token: string; observationPath: string }
+export interface RuntimeMediaControl { install(route: MediaRouteInput): boolean; remove(meetingId: string): Promise<boolean> }
+function validRoute(value: unknown): value is MediaRouteInput {
+  return object(value) && fields(value, ["meetingId", "address", "nodeId", "token", "observationPath"])
+    && ["meetingId", "address", "nodeId", "token", "observationPath"].every(k => typeof value[k] === "string" && (value[k] as string).length <= 512);
+}
 
 export async function serveRuntime(agent: RuntimeEndpoint, options: {
-  address: string; token: string; callers: readonly string[]; timeoutMs?: number; maxConcurrent?: number; wire?: ControlWire;
+  address: string; token: string; callers: readonly string[]; timeoutMs?: number; maxConcurrent?: number; wire?: ControlWire; media?: RuntimeMediaControl;
 }): Promise<{ address: string; close(): Promise<void> }> {
   const url = loopback(options.address);
   tokenRequired(options.token);
@@ -147,15 +164,23 @@ export async function serveRuntime(agent: RuntimeEndpoint, options: {
         const packet = wire.accept(await readRequest(request));
         if (!callers.has(packet.nodeId)) { response.writeHead(403).end(); return; }
         const body = packet.body;
-        if (!object(body) || !fields(body, ["operation", "runtimeId", "incarnation", "owner"])
-          || !["status", "prepare"].includes(body.operation as string)
+        if (!object(body) || !fields(body, ["operation", "runtimeId", "incarnation", "owner", "route", "meetingId"])
+          || !["status", "prepare", "media-route", "media-unroute"].includes(body.operation as string)
           || (body.operation === "prepare" && !validOwner(body.owner))
-          || (body.operation === "status" && body.owner !== undefined)) { response.writeHead(400).end(); return; }
+          || (body.operation !== "prepare" && body.owner !== undefined)
+          || (body.operation === "media-route" ? !validRoute(body.route) : body.route !== undefined)
+          || (body.operation === "media-unroute" ? !(typeof body.meetingId === "string" && UUID_PATTERN.test(body.meetingId)) : body.meetingId !== undefined)) { response.writeHead(400).end(); return; }
         let result: unknown, error: { code: string; message: string } | undefined;
         try {
           if (body.runtimeId !== agent.identity.runtimeId || body.incarnation !== agent.identity.incarnation) throw new Error("RUNTIME_MISMATCH");
           if (body.operation === "status") result = { registered: agent.registered };
-          else {
+          else if (body.operation === "media-route") {
+            if (!options.media) throw new Error("MEDIA_DISABLED");
+            result = { installed: options.media.install(body.route as unknown as MediaRouteInput) };
+          } else if (body.operation === "media-unroute") {
+            if (!options.media) throw new Error("MEDIA_DISABLED");
+            result = { removed: await options.media.remove(body.meetingId as string) };
+          } else {
             const owner = body.owner as unknown as Owner;
             if (owner.clusterId !== agent.identity.clusterId || owner.runtimeId !== agent.identity.runtimeId || owner.incarnation !== agent.identity.incarnation) throw new Error("RUNTIME_MISMATCH");
             await agent.prepare(owner); result = { prepared: true };

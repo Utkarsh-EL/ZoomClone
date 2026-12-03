@@ -55,12 +55,18 @@ type Meeting struct {
 	Code       string      `json:"code"`
 	Generation uint64      `json:"generation"`
 	Assignment *Assignment `json:"assignment,omitempty"`
+	// Closed is a tombstone: the code stays reserved and no runtime may be
+	// assigned, activated or renewed again. History remains in PostgreSQL.
+	Closed bool `json:"closed,omitempty"`
 }
 
 type Runtime struct {
 	ID          string `json:"id"`
 	Incarnation string `json:"incarnation"`
 	Revision    uint64 `json:"revision"`
+	// Retired runtimes are permanently excluded from new assignments and
+	// cannot register again under the same stable ID.
+	Retired bool `json:"retired,omitempty"`
 }
 
 type savedOutcome struct {
@@ -129,6 +135,10 @@ func (c Command) valid() bool {
 		return uuidPattern.MatchString(c.MeetingID) && uuidPattern.MatchString(c.RuntimeID) && uuidPattern.MatchString(c.Incarnation) && uuidPattern.MatchString(c.AttemptID) && c.Code == ""
 	case "activation-intent", "confirm-ready", "renew":
 		return uuidPattern.MatchString(c.MeetingID) && uuidPattern.MatchString(c.RuntimeID) && uuidPattern.MatchString(c.Incarnation) && uuidPattern.MatchString(c.AttemptID) && c.Code == "" && c.ExpectedGeneration > 0
+	case "close":
+		return uuidPattern.MatchString(c.MeetingID) && c.Code == "" && c.RuntimeID == "" && c.Incarnation == "" && c.AttemptID == "" && c.ExpectedRevision == 0
+	case "retire":
+		return uuidPattern.MatchString(c.RuntimeID) && c.MeetingID == "" && c.Code == "" && c.Incarnation == "" && c.AttemptID == "" && c.ExpectedGeneration == 0
 	}
 	return false
 }
@@ -168,8 +178,34 @@ func (m *metadata) Apply(log *raft.Log) any {
 		}
 		m.s.Codes[c.Code] = c.MeetingID
 		m.s.Meetings[c.MeetingID] = Meeting{ID: c.MeetingID, Code: c.Code}
+	case "close":
+		meeting, ok := m.s.Meetings[c.MeetingID]
+		if !ok {
+			r.Code = "UNKNOWN_MEETING"
+			break
+		}
+		meeting.Closed = true
+		m.s.Meetings[c.MeetingID] = meeting
+		r.Generation = meeting.Generation
+	case "retire":
+		old, ok := m.s.Runtimes[c.RuntimeID]
+		if !ok {
+			r.Code = "UNKNOWN_RUNTIME"
+			break
+		}
+		if old.Revision != c.ExpectedRevision {
+			r.Code = "REVISION_CONFLICT"
+			break
+		}
+		old.Retired = true
+		m.s.Runtimes[c.RuntimeID] = old
+		r.Revision = old.Revision
 	case "register":
 		old := m.s.Runtimes[c.RuntimeID]
+		if old.Retired {
+			r.Code = "RUNTIME_RETIRED"
+			break
+		}
 		if old.Revision != c.ExpectedRevision {
 			r.Code = "REVISION_CONFLICT"
 			break
@@ -180,6 +216,10 @@ func (m *metadata) Apply(log *raft.Log) any {
 		meeting, ok := m.s.Meetings[c.MeetingID]
 		if !ok {
 			r.Code = "UNKNOWN_MEETING"
+			break
+		}
+		if meeting.Closed {
+			r.Code = "MEETING_CLOSED"
 			break
 		}
 		if meeting.Generation != c.ExpectedGeneration {
@@ -193,6 +233,10 @@ func (m *metadata) Apply(log *raft.Log) any {
 		runtime, ok := m.s.Runtimes[c.RuntimeID]
 		if !ok || runtime.Incarnation != c.Incarnation {
 			r.Code = "RUNTIME_MISMATCH"
+			break
+		}
+		if runtime.Retired {
+			r.Code = "RUNTIME_RETIRED"
 			break
 		}
 		if m.s.Attempts[c.AttemptID] {
@@ -212,6 +256,10 @@ func (m *metadata) Apply(log *raft.Log) any {
 		}
 		if meeting.Generation != c.ExpectedGeneration {
 			r.Code = "GENERATION_CONFLICT"
+			break
+		}
+		if meeting.Closed {
+			r.Code = "MEETING_CLOSED"
 			break
 		}
 		a := meeting.Assignment

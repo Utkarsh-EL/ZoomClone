@@ -3,100 +3,130 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Meeting · Participant</title>
+  <title>Meeting</title>
   <link rel="stylesheet" href="/participant.css">
   <script type="module" src="/bootstrap.js"></script>
+  <script type="module" src="/meeting-shell.js"></script>
 </head>
 <body>
   <a class="skip" href="#chat-input">Skip to message</a>
-  <header class="meeting-header">
-    <div><h1 id="meeting-title">Meeting</h1><p id="identity">Attaching to your participant session…</p></div>
-    <button id="leave" disabled>Leave meeting</button>
-  </header>
-  <div class="connection-bar" role="status">
-    <span>Local agent: <strong id="attachment-status">connecting</strong></span>
-    <span>Meeting: <strong id="session-status">connecting</strong></span>
-    <button id="reattach" hidden>Reload to reattach</button>
-  </div>
-  <main>
+  <div class="notices">
     <div class="notice" id="error" role="alert" hidden></div>
-    <section class="notice" id="uncertainty" hidden aria-labelledby="uncertainty-title">
+    <section class="notice warn" id="uncertainty" hidden aria-labelledby="uncertainty-title">
       <h2 id="uncertainty-title">Submission outcome needs review</h2>
-      <p>The reply was interrupted. Your operation may already be saved with its original ID. Review the commands below, including their contents and pending outcomes, before submitting again.</p>
-      <a href="#command-section">Review commands</a><button id="reviewed">I reviewed the commands</button>
+      <p>The reply was interrupted. Your operation may already be saved with its original ID. Review the commands under More before submitting again.</p>
+      <a href="#command-section" data-open="more">Review Commands</a><button id="reviewed">I Reviewed the Commands</button>
     </section>
     <section class="notice" id="leave-confirm" hidden aria-labelledby="leave-title">
       <h2 id="leave-title">Leave this meeting?</h2>
       <p>This queues a durable leave for your shared browser and CLI participant. Closing this tab only detaches it.</p>
-      <button id="leave-submit" class="danger">Confirm leave</button><button id="leave-cancel">Stay in meeting</button>
+      <button id="leave-submit" class="danger">Leave Meeting</button><button id="leave-cancel">Stay</button>
     </section>
-    <div class="workspace">
-      <div class="conversations">
-      <section class="conversation" aria-labelledby="conversation-title">
-        <div class="section-heading"><h2 id="conversation-title">Conversation</h2><span class="muted">All meeting events</span></div>
+    <p class="notice small" id="media-release-review" role="status" hidden>Display capture stopped locally. Review the share turn under People before releasing it.</p>
+    <p class="notice small" id="media-error" role="alert" hidden></p>
+  </div>
+
+  <div class="meeting">
+    <main class="stage" aria-label="Meeting participants and media">
+      <div class="tiles" id="tiles" aria-hidden="true"></div>
+      <div id="remote-media" aria-label="Received media"></div>
+    </main>
+
+    <aside class="drawer" id="drawer-people" aria-labelledby="roster-title" hidden>
+      <div class="drawer-head"><h2 id="roster-title">People</h2><span id="roster-count" class="muted"></span><button class="close" data-close aria-label="Close people">×</button></div>
+      <ul id="roster"><li class="empty">Waiting for a meeting snapshot.</li></ul>
+      <section aria-labelledby="share-title">
+        <h3 id="share-title">Screen Share Queue</h3><p id="share-status" class="small">Waiting for a meeting snapshot.</p>
+        <ol id="share-queue" aria-label="Screen-share waiting list"></ol>
+        <p class="muted small">A turn grants permission to share. Choose your screen separately when it is your turn.</p>
+      </section>
+      <section aria-labelledby="capture-title">
+        <h3 id="capture-title">This Tab</h3><p id="capture-status" class="small">No browser owns capture.</p>
+        <div class="actions"><button id="capture-claim" disabled>Claim for this tab</button><button id="capture-release" disabled hidden>Release local ownership</button></div>
+        <p class="muted small">One tab per participant can use the camera, microphone and screen. Claiming opens no device.</p>
+      </section>
+    </aside>
+
+    <aside class="drawer chat" id="drawer-chat" aria-labelledby="chat-title" hidden>
+      <div class="drawer-head"><h2 id="chat-title">Meeting Chat</h2><button class="close" data-close aria-label="Close chat">×</button></div>
+      <div class="channels" role="tablist" aria-label="Chat channels">
+        <button role="tab" id="channel-everyone" aria-selected="true">Everyone</button>
+        <span id="channel-groups"></span>
+        <button id="channel-add" class="add" aria-label="Create group" title="Create Group">+</button>
+      </div>
+      <section class="conversation" id="everyone-pane" aria-labelledby="conversation-title">
+        <h3 id="conversation-title" class="sr-only">Everyone</h3>
         <nav class="history-tools" aria-label="History pages">
-          <button id="older" disabled>Older</button><button id="newer" disabled>Newer</button><button id="latest" disabled>Latest</button>
-          <span id="page-status" class="muted" role="status">Loading retained history…</span>
+          <button id="older" disabled>Earlier</button><button id="newer" disabled>Newer</button><button id="latest" disabled>Latest</button>
+          <span id="page-status" class="muted small" role="status">Loading retained history…</span>
         </nav>
         <ol id="history" aria-label="Meeting history" tabindex="0"><li class="empty">Loading your retained inbox…</li></ol>
-        <form id="chat-form">
-          <label for="chat-input">Message the meeting</label>
-          <textarea id="chat-input" rows="3" placeholder="Write a message…" aria-describedby="composer-help" disabled></textarea>
-          <div class="composer-footer"><span id="composer-help" class="muted">Messages are saved by your agent before delivery.</span><button type="submit" id="send" class="primary" disabled>Send message</button></div>
+        <form id="chat-form" class="composer">
+          <label for="chat-input" class="sr-only">Message Everyone</label>
+          <textarea id="chat-input" rows="2" placeholder="Message Everyone" aria-describedby="composer-help" disabled></textarea>
+          <button type="submit" id="send" class="send" aria-label="Send message" disabled>➤</button>
+          <span id="composer-help" class="muted small">Everyone in this meeting.</span>
         </form>
       </section>
-      <section id="group-section" class="conversation" aria-labelledby="group-title">
-        <div class="section-heading"><h2 id="group-title">Private groups</h2></div>
+      <section id="group-section" class="conversation" aria-labelledby="group-title" hidden>
+        <h3 id="group-title" class="sr-only">Private groups</h3>
         <div class="group-controls">
-          <p class="muted small">Joining subscribes you to a group; leaving stops future delivery. Any member can invite a meeting participant.</p>
-          <form id="group-create-form"><label for="group-name">New group name</label><div class="inline-form"><input id="group-name" autocomplete="off" placeholder="e.g. Study group"><button id="group-create" type="submit" disabled>Create group</button></div></form>
-          <label for="group-select">Your groups and invitations</label><select id="group-select" disabled><option>No groups or invitations yet</option></select>
-          <div class="actions"><button id="groups-previous" disabled>Previous groups</button><button id="groups-next" disabled>More groups</button></div>
+          <form id="group-create-form"><label for="group-name">New Group</label><div class="inline-form"><input id="group-name" autocomplete="off" placeholder="Study Group"><button id="group-create" type="submit" disabled>Create</button></div></form>
+          <label for="group-select">Group</label><select id="group-select" disabled><option>No groups or invitations yet</option></select>
+          <div class="actions"><button id="groups-previous" disabled>Previous</button><button id="groups-next" disabled>More</button><button id="group-join" hidden>Accept Invitation</button><button id="group-leave" hidden>Leave Group</button></div>
           <p id="group-status" class="muted small" role="status"></p>
-          <div class="actions"><button id="group-join" hidden>Accept invitation</button><button id="group-leave" hidden>Leave group</button></div>
-          <form id="group-invite-form"><label for="group-invite-person">Invite a meeting participant</label><div class="inline-form"><select id="group-invite-person" disabled></select><button id="group-invite" type="submit" disabled>Invite</button></div></form>
+          <form id="group-invite-form"><label for="group-invite-person">Invite</label><div class="inline-form"><select id="group-invite-person" disabled></select><button id="group-invite" type="submit" disabled>Invite</button></div></form>
           <p id="group-error" class="notice small" role="alert" hidden></p>
         </div>
-        <nav class="history-tools" aria-label="Group history pages"><button id="group-older" disabled>Older</button><button id="group-newer" disabled>Newer</button><button id="group-latest" disabled>Latest</button><span id="group-page-status" class="muted small" role="status"></span></nav>
+        <nav class="history-tools" aria-label="Group history pages"><button id="group-older" disabled>Earlier</button><button id="group-newer" disabled>Newer</button><button id="group-latest" disabled>Latest</button><span id="group-page-status" class="muted small" role="status"></span></nav>
         <ol id="group-history" aria-label="Private group history" tabindex="0"><li class="empty">No downloaded group messages yet.</li></ol>
-        <form id="group-form"><label id="group-message-label" for="group-input">Message the selected group</label><textarea id="group-input" rows="3" aria-describedby="group-help" disabled></textarea><div class="composer-footer"><span id="group-help" class="muted small">Only group members receive these messages. Downloaded history remains after leaving.</span><button id="group-send" type="submit" class="primary" disabled>Send to group</button></div></form>
+        <form id="group-form" class="composer"><label id="group-message-label" for="group-input" class="sr-only">Message the selected group</label><textarea id="group-input" rows="2" placeholder="Message Group" aria-describedby="group-help" disabled></textarea><button id="group-send" type="submit" class="send" aria-label="Send to group" disabled>➤</button><span id="group-help" class="muted small">Only group members receive these.</span></form>
       </section>
-      </div>
-      <aside aria-label="Participants and sharing">
-        <section aria-labelledby="roster-title"><div class="section-heading"><h2 id="roster-title">Participants</h2><span id="roster-count" class="muted"></span></div><ul id="roster"><li class="empty">Waiting for a meeting snapshot.</li></ul></section>
-        <section aria-labelledby="share-title">
-          <h2 id="share-title">Screen-share queue</h2><p id="share-status">Waiting for a meeting snapshot.</p>
-          <ol id="share-queue" aria-label="Screen-share waiting list"></ol>
-          <div class="actions"><button id="share-request" disabled>Request share turn</button><button id="share-release" disabled hidden>Release share turn</button></div>
-          <p class="muted small">A turn grants permission to share. Start display capture separately when it is your turn.</p>
-        </section>
-        <section aria-labelledby="capture-title">
-          <h2 id="capture-title">Local capture owner</h2><p id="capture-status">No browser owns capture.</p>
-          <div class="actions"><button id="capture-claim" disabled>Claim for this tab</button><button id="capture-release" disabled hidden>Release local ownership</button></div>
-          <p class="muted small">One tab per agent can hold this lease. Claiming it does not open a camera, microphone or screen.</p>
-        </section>
-        <section id="media-section" aria-labelledby="media-title" hidden>
-          <h2 id="media-title">Audio, video and display</h2>
-          <p id="media-status" role="status">Media is off.</p>
-          <div class="actions"><button id="media-connect">Connect media</button><button id="media-disconnect" hidden>Disconnect media</button></div>
-          <p class="muted small">Connect to receive media. Claim local capture above, then choose a source. Your browser will ask for permission.</p>
-          <div class="media-source"><span id="mic-status">Microphone off</span><button id="media-mic" disabled>Turn microphone on</button></div>
-          <div class="media-source"><span id="camera-status">Camera off</span><button id="media-camera" disabled>Turn camera on</button></div>
-          <div class="media-source"><span id="screen-status">Display off</span><button id="media-screen" disabled>Share display</button></div>
-          <p id="media-release-review" class="notice small" role="status" hidden>Display capture stopped locally. Review shared commands and the current share turn before releasing it with the queue controls.</p>
-          <p id="playback-status" role="status">Remote playback muted.</p>
-          <button id="media-play" disabled>Play with sound</button>
-          <p id="media-error" class="notice small" role="alert" hidden></p>
-          <div id="remote-media" aria-label="Received media"></div>
-        </section>
-      </aside>
+    </aside>
+
+    <aside class="drawer" id="drawer-more" aria-labelledby="more-title" hidden>
+      <div class="drawer-head"><h2 id="more-title">More</h2><button class="close" data-close aria-label="Close more">×</button></div>
+      <section><h3 id="meeting-title">Meeting</h3><p id="identity" class="small">Attaching to your participant session…</p><p class="small muted" id="elapsed"></p></section>
+      <section class="connection-bar" role="status">
+        <h3>Connection</h3>
+        <p class="small">Local agent: <strong id="attachment-status">connecting</strong> · Meeting: <strong id="session-status">connecting</strong></p>
+        <button id="reattach" hidden>Reload to Reattach</button>
+      </section>
+      <section id="media-section" aria-labelledby="media-title" hidden>
+        <h3 id="media-title">Audio and Video</h3>
+        <p id="media-status" class="small" role="status">Media is off.</p>
+        <div class="actions"><button id="media-connect">Connect Media</button><button id="media-disconnect" hidden>Disconnect Media</button><button id="media-play" disabled>Play Sound</button></div>
+        <p class="small"><span id="mic-status">Microphone off</span> · <span id="camera-status">Camera off</span> · <span id="screen-status">Display off</span></p>
+        <p id="playback-status" class="small muted" role="status">Remote playback muted.</p>
+      </section>
+      <section id="command-section" class="command-section" aria-labelledby="command-title">
+        <h3 id="command-title">Pending and Outcomes</h3><span id="command-status" class="muted small" role="status">Loading…</span>
+        <p class="muted small">Recent commands shared with your CLI. Pending means the outcome is not yet confirmed; your agent retries the original ID.</p>
+        <ol id="commands" aria-label="Shared participant commands"></ol>
+      </section>
+      <section><h3>Logs</h3><p id="snapshot-status" class="small">No meeting snapshot yet.</p><details><summary>Session Details</summary><dl id="session-details"></dl></details></section>
+    </aside>
+  </div>
+
+  <nav class="controls" aria-label="Meeting controls">
+    <div class="side left">
+      <button id="media-mic" class="ctl mic" disabled>Unmute</button>
+      <button id="media-camera" class="ctl camera" disabled>Start Video</button>
     </div>
-    <section id="command-section" class="command-section" aria-labelledby="command-title">
-      <div class="section-heading"><h2 id="command-title">Pending and outcomes</h2><span id="command-status" class="muted" role="status">Loading…</span></div>
-      <p class="muted small">Recent 128 commands shared with your CLI. Pending means the outcome is not yet confirmed; your agent retries the original ID.</p>
-      <ol id="commands" aria-label="Shared participant commands"></ol>
-    </section>
-    <footer><p id="snapshot-status">No meeting snapshot yet.</p><details><summary>Session details</summary><dl id="session-details"></dl></details></footer>
-  </main>
+    <div class="center">
+      <div class="share-slot">
+        <button id="share-request" class="ctl share" disabled>Request Share</button>
+        <button id="share-release" class="ctl share active" disabled hidden>Release Turn</button>
+        <span id="share-position" class="position" aria-live="polite"></span>
+      </div>
+      <button id="media-screen" class="ctl screen" disabled>Share Screen</button>
+      <button class="ctl people" data-drawer="people" aria-expanded="false">People</button>
+      <button class="ctl chat" data-drawer="chat" aria-expanded="false">Chat</button>
+      <button class="ctl more" data-drawer="more" aria-expanded="false">More</button>
+    </div>
+    <div class="side right">
+      <button id="leave" class="ctl leave" disabled>Leave</button>
+    </div>
+  </nav>
 </body>
 </html>

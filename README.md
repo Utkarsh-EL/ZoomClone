@@ -2,6 +2,15 @@
 
 A distributed meeting system that runs as separate processes on one computer. Three Raft coordinator replicas hold the meeting metadata, four Chord peers provide service discovery, two meeting runtimes compete to own a meeting, PostgreSQL stores meeting state transactionally, and four participant agents join, chat, share a screen in turn and recover from crashes. A mediasoup SFU carries audio and video.
 
+## Application (admin-first, fresh backend)
+
+```powershell
+npm run app        # opens Administration → Backend Setup → Start
+npm run app:stop
+```
+
+Choose independent counts of discovery peers, consensus nodes, meeting servers and media servers (1–5 each), then add/remove nodes live, create concurrent meetings from the dashboard or a client's home page, crash/restart/drain any node and use the restricted command console. See the [application guide](docs/application.md).
+
 ## Required software
 
 | Software | Version | Used for |
@@ -131,6 +140,7 @@ Run `npm install` and `npm run build:coordinator` first. Docker must be running 
 | `npm run test:runtimes` | Go, Docker | The recovery tests plus discovered runtimes, runtime takeover and participant replay as real processes. |
 | `npm run test:groups` | Go, Docker, browser | Four browser sessions with private group publish and subscribe. |
 | `npm run test:browser` | Browser | The participant page controls. |
+| `npm run test:app` | Go, Docker | The full application: a fresh backend with even voters, two concurrent meetings in isolated SFU rooms, takeover, live consensus and discovery membership, server and media drains, close and a fresh relaunch. |
 | `npm run test:admin` | Go, Docker | The admin dashboard against real processes: Raft leader crash and restart, two meeting takeovers, a Chord lookup around a crashed peer, read-only SQL and access control. |
 | `npm run test:demo` | Go, Docker | The demo launcher end to end: start, Chord lookup, runtime failover, leader crash and rejoin, participant crash and restart, stop and resume. |
 | `npm run test:media` | Go, Docker, browser | Two-browser capture and playback through the SFU, and media takeover. |

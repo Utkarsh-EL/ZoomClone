@@ -72,10 +72,12 @@ try {
     list("share-queue", [state?.queue, members], () => (state?.queue ?? []).map(request => node("li", `${participantName(request.participantId)}${request.participantId === v.participantId ? " (you)" : ""}`)));
     $("share-request").hidden = !!model.ownShare;
     $("share-request").disabled = !model.canSubmit || model.sharePending || !state;
-    text("share-request", model.sharePending ? "Share command pending…" : "Request share turn");
+    text("share-request", model.sharePending ? "Pending…" : "Request Share");
     $("share-release").hidden = !model.ownShare;
     $("share-release").disabled = !model.canSubmit || model.sharePending;
-    text("share-release", model.sharePending ? "Share command pending…" : model.sharePosition ? "Cancel queued request" : "Release share turn");
+    text("share-release", model.sharePending ? "Pending…" : model.sharePosition ? "Cancel Request" : "Release Turn");
+    // Queue position sits under the share icon; the control keeps a fixed width.
+    if ($("share-position")) text("share-position", model.ownShare ? (model.sharePosition ? `Queue · ${model.sharePosition}` : "Your Turn") : state?.queue?.length ? `Queue ${state.queue.length}` : "");
     const owner = attachment.captureState.owner;
     text("capture-status", !model.attached ? "Ownership unknown while this tab is detached. Reattach to inspect it." : attachment.ownsCapture ? "This tab owns the local capture lease." : owner ? `Another tab owns the local capture lease (${owner.id.slice(0, 8)}).` : "No browser owns capture.");
     $("capture-claim").hidden = attachment.ownsCapture;
@@ -121,18 +123,20 @@ try {
     text('media-status', controller.exhausted ? 'Media unavailable. Automatic retries stopped.' : !controller.enabled ? 'Media is off.' : media.state === 'ready' ? 'Media connected. Sources publish only when started below.' : `Media ${media.state} · rebuild attempt ${controller.attempts} of 3.`);
     $('media-connect').hidden = controller.enabled && !controller.exhausted;
     $('media-connect').disabled = !controller.eligible;
-    text('media-connect', controller.exhausted ? 'Retry media' : 'Connect media');
+    text('media-connect', controller.exhausted ? 'Retry Media' : 'Connect Media');
     $('media-disconnect').hidden = !controller.enabled;
     const names = { mic: 'Microphone', camera: 'Camera', screen: 'Display' };
     for (const source of ['mic', 'camera', 'screen']) {
       const entry = capture.tracks.get(source), pending = capture.pending.has(source), active = entry?.track.readyState === 'live';
       text(`${source}-status`, `${names[source]} ${pending ? 'awaiting permission' : active ? media.state === 'ready' && media.producers.has(entry.producer?.id) ? 'publishing' : 'captured · publication unavailable' : 'off'}`);
-      text(`media-${source}`, pending ? `Cancel ${names[source].toLowerCase()}` : active ? source === 'screen' ? 'Stop display and release turn' : `Turn ${names[source].toLowerCase()} off` : source === 'screen' ? 'Share display' : `Turn ${names[source].toLowerCase()} on`);
+      const short = { mic: ['Unmute', 'Mute'], camera: ['Start Video', 'Stop Video'], screen: ['Share Screen', 'Stop Sharing'] }[source];
+      text(`media-${source}`, pending ? 'Cancel' : active ? short[1] : short[0]);
+      $(`media-${source}`).setAttribute('aria-pressed', String(active));
       $(`media-${source}`).disabled = !active && !pending && (!controller.canStart || (source === 'screen' && model.state?.holder?.participantId !== model.view?.participantId));
     }
     $('media-release-review').hidden = !capture.releaseNeedsReview;
     text('playback-status', `Remote playback ${media.playback} · ${media.consumers.size} received sources.`);
-    text('media-play', ['playing', 'starting'].includes(media.playback) ? 'Mute playback' : 'Play with sound');
+    text('media-play', ['playing', 'starting'].includes(media.playback) ? 'Mute Sound' : 'Play Sound');
     $('media-play').disabled = !media.consumers.size;
     $('media-error').hidden = !controller.error; text('media-error', controller.error);
   }

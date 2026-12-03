@@ -204,3 +204,59 @@ func TestActivationAndRenewalGuardSupersededAttempts(t *testing.T) {
 		t.Fatal("activation state not retained")
 	}
 }
+
+func TestCloseTombstonesMeetingAndRetireExcludesRuntime(t *testing.T) {
+	m := newMetadata(clusterID)
+	apply(t, m, 1, Command{ID: meetingID, Kind: "reserve", MeetingID: meetingID, Code: "closing"})
+	apply(t, m, 2, Command{ID: runtimeID, Kind: "register", RuntimeID: runtimeID, Incarnation: incarnation})
+	if got := apply(t, m, 3, Command{ID: attemptID, Kind: "assign", MeetingID: meetingID, RuntimeID: runtimeID, Incarnation: incarnation, AttemptID: attemptID}); got.Code != "OK" {
+		t.Fatal(got)
+	}
+	closeID := "00000000-0000-4000-8000-000000000010"
+	if got := apply(t, m, 4, Command{ID: closeID, Kind: "close", MeetingID: meetingID}); got.Code != "OK" || got.Generation != 1 {
+		t.Fatal(got)
+	}
+	if got := apply(t, m, 5, Command{ID: closeID, Kind: "close", MeetingID: meetingID}); got.Code != "OK" {
+		t.Fatal("close retry must return the original outcome", got)
+	}
+	if !m.view().Meetings[meetingID].Closed {
+		t.Fatal("meeting not tombstoned")
+	}
+	renew := Command{ID: "00000000-0000-4000-8000-000000000011", Kind: "activation-intent", MeetingID: meetingID, RuntimeID: runtimeID, Incarnation: incarnation, AttemptID: attemptID, ExpectedGeneration: 1}
+	if got := apply(t, m, 6, renew); got.Code != "MEETING_CLOSED" {
+		t.Fatal(got)
+	}
+	reassign := Command{ID: "00000000-0000-4000-8000-000000000012", Kind: "assign", MeetingID: meetingID, RuntimeID: runtimeID, Incarnation: incarnation, AttemptID: "00000000-0000-4000-8000-000000000013", ExpectedGeneration: 1}
+	if got := apply(t, m, 7, reassign); got.Code != "MEETING_CLOSED" {
+		t.Fatal(got)
+	}
+	if got := apply(t, m, 8, Command{ID: "00000000-0000-4000-8000-000000000014", Kind: "reserve", MeetingID: "00000000-0000-4000-8000-000000000015", Code: "closing"}); got.Code != "CODE_TAKEN" {
+		t.Fatal("closed codes are not reused", got)
+	}
+	other := "00000000-0000-4000-8000-000000000016"
+	apply(t, m, 9, Command{ID: other, Kind: "reserve", MeetingID: other, Code: "other"})
+	if got := apply(t, m, 10, Command{ID: "00000000-0000-4000-8000-000000000017", Kind: "retire", RuntimeID: runtimeID, ExpectedRevision: 1}); got.Code != "OK" {
+		t.Fatal(got)
+	}
+	if got := apply(t, m, 11, Command{ID: "00000000-0000-4000-8000-000000000018", Kind: "assign", MeetingID: other, RuntimeID: runtimeID, Incarnation: incarnation, AttemptID: "00000000-0000-4000-8000-000000000019"}); got.Code != "RUNTIME_RETIRED" {
+		t.Fatal(got)
+	}
+	if got := apply(t, m, 12, Command{ID: "00000000-0000-4000-8000-00000000001a", Kind: "register", RuntimeID: runtimeID, Incarnation: "00000000-0000-4000-8000-00000000001b", ExpectedRevision: 1}); got.Code != "RUNTIME_RETIRED" {
+		t.Fatal(got)
+	}
+	snapshot, err := m.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sink := &memorySink{}
+	if err := snapshot.Persist(sink); err != nil {
+		t.Fatal(err)
+	}
+	restored := newMetadata(clusterID)
+	if err := restored.Restore(io.NopCloser(bytes.NewReader(sink.Bytes()))); err != nil {
+		t.Fatal(err)
+	}
+	if !restored.view().Meetings[meetingID].Closed || !restored.view().Runtimes[runtimeID].Retired {
+		t.Fatal("snapshot lost tombstone or retirement")
+	}
+}
