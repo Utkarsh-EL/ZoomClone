@@ -8,7 +8,7 @@ Run with Docker Desktop running, Node >=24.16, Go and a Chromium installation:
 
 ```powershell
 npm ci
-docker build --file services/media/Dockerfile --tag zoomclone-media-feasibility:3.32.2 .
+npm run build:media-image   # tag = hash of the SFU source files, so stale images are never reused
 npm run test:media
 ```
 

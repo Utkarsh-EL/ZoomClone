@@ -59,8 +59,10 @@ test("application: fresh backend, concurrent meetings, live membership, failover
     const rooms = two.media.flatMap((m: any) => m.rooms.map((r: any) => r.title)).sort();
     assert.deepEqual(rooms, ["Design Review", "Planning"], "each meeting has exactly one isolated room");
     assert.notEqual(two.meetings[0].media, two.meetings[1].media, "least-loaded placement spreads rooms over two media servers");
-    const privacy = await api("sql", { sql: "SELECT m.code, count(e.*) AS chats FROM zoom.inspect_ownership m LEFT JOIN zoom.inspect_events e ON e.meeting_id=m.meeting_id AND e.kind='chat' GROUP BY m.code ORDER BY m.code" });
-    assert.deepEqual(privacy.rows.map((r: any) => [r.code, Number(r.chats)]), [[created.code, 1], [planning.code, 0]]);
+    // The console send returns once the agent has journaled the command; poll until it commits.
+    const chats = async () => (await api("sql", { sql: "SELECT m.code, count(e.*) AS chats FROM zoom.inspect_ownership m LEFT JOIN zoom.inspect_events e ON e.meeting_id=m.meeting_id AND e.kind='chat' GROUP BY m.code ORDER BY m.code" })).rows.map((r: any) => [r.code, Number(r.chats)]);
+    let privacy = await chats(); for (let i = 0; i < 40 && privacy[0]?.[1] !== 1; i++) { await delay(250); privacy = await chats(); }
+    assert.deepEqual(privacy, [[created.code, 1], [planning.code, 0]], "the chat lands only in its own meeting");
 
     // Failover: crash the server owning both meetings; both move under higher generations.
     const owner = two.runtimes.find((r: any) => r.owned.length)!;

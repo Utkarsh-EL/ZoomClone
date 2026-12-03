@@ -19,6 +19,7 @@ import { prepareDemoJournal, verifyDemoJournal } from "./demo-journal.ts";
 import { boundedCommand } from "./bounded-command.ts";
 import { DiscoveryClient } from "../coordination/discovery-client.ts";
 import { discoveryId, toHex } from "../coordination/discovery-id.ts";
+import { ensureMediaImage } from "./media-image.ts";
 import { StorageInspector } from "../storage/inspector.ts";
 import { discoveryTransport } from "../coordination/discovery-rpc.ts";
 import { ConnectionDebounce, diffOverview, feed, lamportCheck, countKinds, pairMessages, parseRecords, tailLines, Timeline, traceRoute, type TimelineEntry } from "./admin-observer.ts";
@@ -180,11 +181,7 @@ export class DemoStack {
   }
   private async startMedia() {
     const state = this.state!, storage = this.storage!;
-    try { await this.docker(["image", "inspect", "zoomclone-media-feasibility:3.32.2"], undefined, this.controllerAbort.signal); }
-    catch (error) {
-      if (!/no such/i.test(String(error))) throw error;
-      await this.docker(["build", "--file", "services/media/Dockerfile", "--tag", "zoomclone-media-feasibility:3.32.2", "."], undefined, this.controllerAbort.signal);
-    }
+    const image = await ensureMediaImage(args => this.docker(args, undefined, this.controllerAbort.signal));
     // A leftover SFU from an interrupted supervisor is replaced only after its
     // exact ownership label matches this durable cluster. Never touch strangers.
     let prior: any;
@@ -198,7 +195,7 @@ export class DemoStack {
     this.mediaOwned = true;
     await this.docker(["run", "--detach", "--name", this.mediaName, "--label", `org.zoomclone.demo=${state.clusterId}`,
       "--publish", `127.0.0.1:${controlPort}:8080/tcp`, "--publish", `127.0.0.1:${port}:${port}/udp`, "--publish", `127.0.0.1:${port}:${port}/tcp`,
-      ...["MEDIA_CLUSTER_ID", "MEDIA_NODE_ID", "MEDIA_MEETING_ID", "MEDIA_CALLERS", "MEDIA_TOKEN", "MEDIA_PORT"].flatMap(key => ["--env", key]), "zoomclone-media-feasibility:3.32.2"],
+      ...["MEDIA_CLUSTER_ID", "MEDIA_NODE_ID", "MEDIA_MEETING_ID", "MEDIA_CALLERS", "MEDIA_TOKEN", "MEDIA_PORT"].flatMap(key => ["--env", key]), image],
     { MEDIA_CLUSTER_ID: state.clusterId, MEDIA_NODE_ID: state.mediaNodeId, MEDIA_MEETING_ID: state.meetingId, MEDIA_TOKEN: state.mediaToken, MEDIA_PORT: String(port),
       MEDIA_CALLERS: JSON.stringify(this.runtimes.map(r => ({ nodeId: r.route.runtimeId, incarnation: r.route.incarnation }))) }, this.controllerAbort.signal);
     await until("SFU control listener", async () => await this.mediaRunning() ? true : undefined, 15000);
