@@ -83,3 +83,21 @@ test("aggregate logs redact secrets and capability URLs", () => {
   const text = redact(JSON.stringify({ token: "a".repeat(64), url: "http://127.0.0.1:5/#" + "B".repeat(43), db: "postgresql://u:p@127.0.0.1/db" }));
   assert.doesNotMatch(text, /a{64}|B{43}|u:p@/); assert.match(text, /\[redacted\]/);
 });
+
+test("SFU image tag is a hash of the files baked into the image", async () => {
+  const { mediaImageTag, MEDIA_IMAGE_INPUTS } = await import("../scripts/media-image.ts");
+  const { mkdtemp, mkdir: mk, writeFile: wf, rm: rmr } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os"); const { join, dirname } = await import("node:path");
+  const root = await mkdtemp(join(tmpdir(), "media-tag-"));
+  try {
+    for (const f of MEDIA_IMAGE_INPUTS) { await mk(dirname(join(root, f)), { recursive: true }); await wf(join(root, f), "line1\nline2\n"); }
+    const a = mediaImageTag(root);
+    assert.match(a, /^zoomclone-media:[0-9a-f]{16}$/);
+    assert.equal(mediaImageTag(root), a, "deterministic");
+    await wf(join(root, "services/media/kernel.mjs"), "line1\r\nline2\r\n");
+    assert.equal(mediaImageTag(root), a, "Windows line endings give the same tag");
+    await wf(join(root, "services/media/kernel.mjs"), "changed\n");
+    assert.notEqual(mediaImageTag(root), a, "changed SFU code gets a new image tag");
+  } finally { await rmr(root, { recursive: true }); }
+  assert.notEqual(mediaImageTag(), "zoomclone-media-feasibility:3.32.2");
+});

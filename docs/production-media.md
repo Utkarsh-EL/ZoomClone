@@ -7,7 +7,7 @@ Continues `be0dc1d`, the [capture feasibility checkpoint](media-feasibility.md) 
 Build the pinned SFU image and browser module:
 
 ```powershell
-docker build --file services/media/Dockerfile --tag zoomclone-media-feasibility:3.32.2 .
+npm run build:media-image   # tag = hash of the SFU source files, so stale images are never reused
 npm run build:media
 ```
 

@@ -18,12 +18,12 @@ import { localPort } from "./local-port.ts";
 import { until } from "./coordinator-lab.ts";
 import { secret, writeJSON } from "./demo-state.ts";
 import { boundedCommand } from "./bounded-command.ts";
+import { ensureMediaImage } from "./media-image.ts";
 import { prepareDemoJournal } from "./demo-journal.ts";
 import { ConnectionDebounce, Timeline, countKinds, feed, lamportCheck, pairMessages, parseRecords, tailLines, type TimelineEntry } from "./admin-observer.ts";
 import { LIMITS, activeNodes, addNode, meetingCode, newState, saveState, validName, validTitle, validateConfig,
   type BackendConfig, type BackendState, type ClientRecord, type MeetingRecord, type NodeRecord, type NodeRole } from "./backend-state.ts";
 
-const MEDIA_IMAGE = "zoomclone-media-feasibility:3.32.2";
 type Runtime = { process: DemoChild; remote?: RemoteRuntime; route?: { runtimeId: string; incarnation: string; address: string; token: string } };
 type Peer = { process: DemoChild; address: string; config: any };
 type Helper = { process: DemoChild; client: HelperClient };
@@ -40,6 +40,7 @@ export class BackendStack {
   state!: BackendState;
   readonly timeline = new Timeline(600);
   readonly root: string; readonly runId: string;
+  private mediaImage = "";
   private storage?: StorageLab; private db?: Database; private pool?: ReturnType<typeof createPool>;
   store?: MeetingStore; private inspector?: StorageInspector; private runtimeURL = "";
   private helpers = new Map<string, Helper>();
@@ -134,6 +135,17 @@ export class BackendStack {
     await process.event("helper.started");
   }
   private helperRoutes() { return this.live("consensus").filter(n => n.status === "configured").map(n => ({ helperId: n.id, address: n.address! })); }
+  /** Raft writes go only to a helper that just passed a leader read barrier.
+   * A plain LeaderRoute sends writes to its first helper, which may be a follower. */
+  async apply<T = { code: string; generation?: number; revision?: number }>(command: object): Promise<T> {
+    let last: unknown;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const leader = await this.leader();
+      try { return await leader.call<T>("apply", { command: command as any }); }
+      catch (error) { last = error; if (!/not the leader|leadership/i.test(String(error))) throw error; await delay(300); }
+    }
+    throw last;
+  }
   route() {
     const clients = this.live("consensus").map(n => this.helpers.get(n.id)?.client).filter((c): c is HelperClient => !!c);
     return new LeaderRoute(clients.slice(0, 9));
@@ -167,8 +179,7 @@ export class BackendStack {
     if (!n.address) { n.address = peer.address; await this.save(); }
   }
   private async ensureMediaImage() {
-    try { await this.docker(["image", "inspect", MEDIA_IMAGE]); }
-    catch (error) { if (!/no such/i.test(String(error))) throw error; this.step("Building the SFU image (first run only, several minutes)"); await this.docker(["build", "--file", "services/media/Dockerfile", "--tag", MEDIA_IMAGE, "."]); }
+    this.mediaImage = await ensureMediaImage(args => this.docker(args), () => this.step("Building the SFU image for this code version (several minutes, once per code change)"));
   }
   private mediaName(n: NodeRecord) { return `zoom-app-${this.runId.slice(0, 8)}-${n.name}`; }
   private async startMedia(n: NodeRecord) {
@@ -180,7 +191,7 @@ export class BackendStack {
     this.media.set(n.id, { container, control, running: true });
     await this.docker(["run", "--detach", "--name", container, "--label", `org.zoomclone.app=${this.state.clusterId}`,
       "--publish", `127.0.0.1:${n.controlPort}:8080/tcp`, "--publish", `127.0.0.1:${n.mediaPort}:${n.mediaPort}/udp`, "--publish", `127.0.0.1:${n.mediaPort}:${n.mediaPort}/tcp`,
-      ...["MEDIA_CLUSTER_ID", "MEDIA_NODE_ID", "MEDIA_ADMIN_TOKEN", "MEDIA_PORT"].flatMap(k => ["--env", k]), MEDIA_IMAGE],
+      ...["MEDIA_CLUSTER_ID", "MEDIA_NODE_ID", "MEDIA_ADMIN_TOKEN", "MEDIA_PORT"].flatMap(k => ["--env", k]), this.mediaImage],
       { MEDIA_CLUSTER_ID: this.state.clusterId, MEDIA_NODE_ID: n.id, MEDIA_ADMIN_TOKEN: this.state.mediaAdminToken, MEDIA_PORT: String(n.mediaPort) });
     await until(`${n.name} admin endpoint`, async () => { try { await this.mediaAdmin(n.id, { op: "status" }); return true; } catch { return undefined; } }, 20000);
   }
@@ -379,7 +390,7 @@ export class BackendStack {
       mediaNodeId: mediaNode?.id ?? null, roomToken: secret(), status: "creating" };
     // Persist the original IDs before reservation so a lost reply retries the same meeting.
     this.state.meetings.push(m); await this.save();
-    const result = await route.call<{ code: string }>("apply", { command: { id: m.id, kind: "reserve", meetingId: m.id, code: m.code } });
+    const result = await this.apply({ id: m.id, kind: "reserve", meetingId: m.id, code: m.code });
     if (result.code !== "OK") { m.status = "closed"; await this.save(); throw new Error(result.code); }
     if (m.mediaNodeId) {
       await this.createRoom(m);
@@ -397,7 +408,7 @@ export class BackendStack {
     const m = this.meeting(idOrCode); if (m.status === "closed") return { closed: true };
     m.status = "closing"; await this.save();
     const route = this.route();
-    const closed = await route.call<{ code: string; generation?: number }>("apply", { command: { id: randomUUID(), kind: "close", meetingId: m.id } });
+    const closed = await this.apply({ id: m.id.replace(/^.{8}/, "c105ed00"), kind: "close", meetingId: m.id });
     if (closed.code !== "OK") throw new Error(closed.code);
     // SQL terminal fence at a higher generation seals the last owner's writes.
     const md = (await route.call<MetadataState>("read")).meetings[m.id];
@@ -549,7 +560,7 @@ export class BackendStack {
       const others = this.liveRuntimes().filter(([rid]) => rid !== n.id);
       if (!others.length) throw new Error("NO_OTHER_MEETING_SERVER_FOR_DRAIN");
       n.status = "draining"; await this.save();
-      const result = await this.route().call<{ code: string }>("apply", { command: { id: randomUUID(), kind: "retire", runtimeId: n.id, expectedRevision: registered.revision } });
+      const result = await this.apply({ id: randomUUID(), kind: "retire", runtimeId: n.id, expectedRevision: registered.revision });
       if (result.code !== "OK") throw new Error(result.code);
       this.note("info", `${n.name} retired in Raft; its meetings move to other servers under higher generations`);
       await until(`${n.name} owns no meetings`, async () => {
