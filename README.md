@@ -12,7 +12,7 @@ npm run demo:status
 npm run demo:stop
 ```
 
-Start opens four participant pages and retains identities/history across stop/start. `npm run demo:fail-runtime` demonstrates automatic takeover; `npm run demo:restart-participant -- Bob` recovers Bob's journal. See the [tested launch and rehearsal procedure](docs/single-computer-demo.md) for media, private pub/sub, fault controls and honest limits. `npm run demo:rehearse` automates the actual process/browser flow with synthetic media devices.
+Start opens four participant pages plus the [Milestone 5 admin dashboard](docs/milestone-5-dashboard.md) (`npm run demo:admin` reopens it) and retains identities/history across stop/start. The dashboard shows Raft roles/terms/commit indexes, the Raft assignment next to the PostgreSQL owner fence, the Chord ring with traced lookups, Lamport-stamped messages, a fault/recovery timeline and a read-only SQL panel, with crash/restart buttons for every node type. `npm run demo:fail-runtime` demonstrates automatic takeover; `npm run demo:restart-participant -- Bob` recovers Bob's journal. See the [tested launch and rehearsal procedure](docs/single-computer-demo.md) for media, private pub/sub, fault controls and honest limits. `npm run demo:rehearse` automates the actual process/browser flow with synthetic media devices.
 
 Start with the [current handoff](docs/superpowers/handoffs/2026-11-25-distributed-meeting-redesign.md) for implemented behavior, evidence, limitations, and the exact next action. The [current design](docs/superpowers/specs/2026-11-21-distributed-meeting-redesign.md) describes the intended product.
 
@@ -52,6 +52,7 @@ See [participant sessions](docs/client-sessions.md) for runtime/agent configurat
 | `npm run test:consensus` | Additional dependency/helper race and process checks. |
 | `npm run test:storage` | Real PostgreSQL fencing, transactions, inspection and restart tests. |
 | `npm run test:recovery` | Storage checks plus crash/lost-reply ownership recovery. |
+| `npm run test:admin` | Real-process dashboard check: Raft leader crash/restart, two meeting takeovers, Chord repair/lookup, read-only SQL and access control. |
 | `npm run test:runtimes` | Storage/recovery, discovered runtimes and production participant restart/takeover/replay checks. |
 
 ## Current implementation guides
