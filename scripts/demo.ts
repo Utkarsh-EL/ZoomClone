@@ -9,6 +9,7 @@ import { demoRequest } from "./demo-control.ts";
 import { projectRoot } from "./coordinator-build.ts";
 import { setTimeout as delay } from "node:timers/promises";
 import { claimDemoLock, releaseDemoOwnership } from "./demo-lock.ts";
+import { startAdminServer } from "./demo-admin.ts";
 
 async function serve(root: string) {
   await mkdir(root, { recursive: true, mode: 0o700 });
@@ -50,12 +51,20 @@ async function serve(root: string) {
     return stopping ??= (async () => {
       stack.cancel(); await start.catch(() => {}); await mutation;
       const cleanupErrors = await stack.stop();
+      admin.server.closeAllConnections(); admin.server.close();
       const released = await releaseDemoOwnership(root, runId, cleanupErrors);
       return { phase: released ? "stopped" : "cleanup-incomplete", runId, cleanupErrors };
     })();
   }
   await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve); });
   await writeJSON(join(root, "control.json"), { port: (server.address() as { port: number }).port, token, runId });
+  // Admin dashboard shares the CLI's serialized mutation chain.
+  const serialize = <T,>(work: () => Promise<T>): Promise<T> => {
+    const next = mutation.then(() => { if (stopping) throw new Error("DEMO_STOPPING"); return work(); });
+    mutation = next.then(() => {}, () => {}); return next;
+  };
+  const admin = await startAdminServer(stack, serialize);
+  stack.adminUrl = admin.url;
   start = stack.start();
   void start.catch(async error => {
     console.error(JSON.stringify({ event: "demo.startup-failed", message: error.message }));
@@ -105,7 +114,7 @@ async function main() {
       await delay(300);
     }
     if (!status?.ready) throw new Error("DEMO_START_TIMEOUT_SEE_SUPERVISOR_LOG: " + root);
-    if (!args.includes("--no-open")) openPages(status);
+    if (!args.includes("--no-open")) openPages({ participants: [...(status.participants ?? []), { url: status.adminUrl }] });
   } else if (action === "status") {
     if (!status) status = lock || controlFailure ? { phase: "unreachable", ready: false, root, cleanupErrors: ["Supervisor control unavailable; shutdown is unconfirmed. Inspect supervisor.log. " + (controlFailure ?? "")] }
       : { ...(await readJSON(join(root, "last-stop.json")) ?? {}), phase: "stopped", ready: false, root };
@@ -115,6 +124,7 @@ async function main() {
     status = status ? await demoRequest(root, "stop") : { ...(await readJSON(join(root, "last-stop.json")) ?? {}), phase: "stopped", root };
   }
   else if (action === "open") { if (!status) throw new Error("DEMO_NOT_RUNNING"); openPages(status); }
+  else if (action === "admin") { if (!status?.adminUrl) throw new Error("DEMO_NOT_RUNNING"); if (!args.includes("--no-open")) openPages({ participants: [{ url: status.adminUrl }] }); }
   else if (["fail-runtime", "fail-helper", "restart-helper", "lookup"].includes(action)) {
     if (!status) throw new Error("DEMO_NOT_RUNNING"); status = await demoRequest(root, action);
     if (action === "lookup") { console.log(JSON.stringify(status, null, args.includes("--json") ? 0 : 2)); return; }
@@ -122,10 +132,11 @@ async function main() {
   else if (["restart-participant", "new-participant", "fail-participant"].includes(action) && positional.length === 1) {
     if (!status) throw new Error("DEMO_NOT_RUNNING"); status = await demoRequest(root, `${action}/${positional[0]}`);
     if (!args.includes("--no-open")) openPages({ participants: status.participants.filter((p: any) => p.name === positional[0]) });
-  } else throw new Error("Usage: demo.ts start|status|stop|open|lookup|fail-runtime|fail-helper|restart-helper|fail-participant <Name>|restart-participant <Name>|new-participant <Name> [--json] [--no-open]");
+  } else throw new Error("Usage: demo.ts start|status|stop|open|admin|lookup|fail-runtime|fail-helper|restart-helper|fail-participant <Name>|restart-participant <Name>|new-participant <Name> [--json] [--no-open]");
   if (args.includes("--json")) console.log(JSON.stringify(status));
   else {
     console.log(`Demo ${status.phase}${status.ready ? " · ready" : ""}. State: ${root}`);
+    if (status.adminUrl) console.log(`Admin dashboard: ${status.adminUrl}`);
     if (status.generation) console.log(`Meeting assignment generation ${status.generation}. Helpers ${status.helpers}/3 · discovery ${status.discoveryPeers}/4 · runtimes ${status.runtimes}/2 · media ${status.media}.`);
     for (const r of status.replicas ?? []) console.log(`Raft replica ${r.helper}: ${r.role}${r.term === undefined ? "" : ` · term ${r.term} · applied ${r.applied} · commit ${r.commit}`}`);
     for (const p of status.participants ?? []) console.log(`${p.name}: ${p.connection}${p.left ? " · use new-participant to return with a new identity" : ""}${p.url && !p.left ? " · " + p.url : ""}`);
