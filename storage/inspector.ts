@@ -2,7 +2,25 @@ import type { Pool } from "pg";
 import { UUID_PATTERN } from "../coordination/wire.ts";
 import { createPool, transaction } from "./database.ts";
 
-/** Approved views only; the future SQL panel needs its own bounded query path. */
+export const INSPECTION_VIEWS = [
+  "zoom.inspect_ownership", "zoom.inspect_state", "zoom.inspect_events", "zoom.inspect_outcomes",
+  "zoom.inspect_media_intentions", "zoom.inspect_groups", "zoom.inspect_group_members", "zoom.inspect_group_events",
+] as const;
+
+/** Rejects obviously non-query text early. Not a permission boundary. */
+export function checkReadOnlySql(sql: string): string {
+  if (typeof sql !== "string") throw new Error("SQL text required");
+  const text = sql.trim().replace(/;\s*$/, "");
+  if (!text) throw new Error("SQL text required");
+  if (Buffer.byteLength(text) > 4000) throw new Error("SQL text too long (4000 bytes)");
+  if (text.includes(";")) throw new Error("One statement only");
+  const first = text.replace(/^(\s|--[^\n]*\n|\/\*[\s\S]*?\*\/)+/, "").split(/\s|\(/)[0].toUpperCase();
+  if (!["SELECT", "WITH", "TABLE", "VALUES", "EXPLAIN"].includes(first))
+    throw new Error("Read-only queries only (SELECT, WITH, TABLE, VALUES, EXPLAIN)");
+  return text;
+}
+
+/** Approved views only, through the restricted zoom_inspector role. */
 export class StorageInspector {
   private readonly pool: Pool;
   private readonly clusterId: string;
@@ -63,6 +81,41 @@ export class StorageInspector {
         if (Buffer.byteLength(JSON.stringify(result)) > 1024 * 1024)
           throw new Error("Inspection result exceeds byte bound");
         return result;
+      },
+      true,
+    );
+  }
+  /** Admin SQL panel. Safety comes from the zoom_inspector role (SELECT on
+   * approved views only, read-only default), a READ ONLY transaction, the
+   * extended protocol (one statement) and short timeouts; the keyword check
+   * below only gives a friendlier error. */
+  async query(sql: string, maxRows = 200) {
+    const text = checkReadOnlySql(sql);
+    if (!Number.isSafeInteger(maxRows) || maxRows < 1 || maxRows > 500)
+      throw new Error("Row limit must be 1–500");
+    return transaction(
+      this.pool,
+      async (client) => {
+        await client.query(
+          "SET LOCAL statement_timeout='1000ms'; SET LOCAL lock_timeout='100ms'; SET LOCAL idle_in_transaction_session_timeout='1500ms'; SET LOCAL transaction_timeout='2500ms'",
+        );
+        const started = performance.now();
+        const result = await client.query({ text, values: [], queryMode: "extended" } as any);
+        const rows = result.rows.slice(0, maxRows);
+        let json = JSON.stringify(rows);
+        let kept = rows.length;
+        while (Buffer.byteLength(json) > 256 * 1024 && kept > 1) {
+          kept = Math.floor(kept / 2);
+          json = JSON.stringify(rows.slice(0, kept));
+        }
+        return {
+          columns: result.fields.map((f: { name: string }) => f.name),
+          rows: rows.slice(0, kept),
+          rowCount: result.rowCount ?? result.rows.length,
+          truncated: kept < result.rows.length,
+          elapsedMs: Math.round(performance.now() - started),
+          observedAt: new Date().toISOString(),
+        };
       },
       true,
     );

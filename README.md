@@ -33,6 +33,8 @@ npm run demo:stop
 
 `demo:start` builds the coordinator and the browser media bundle, starts PostgreSQL and the SFU in Docker, starts every service below, waits until the meeting is ready, and opens one browser page each for Alice, Bob, Charlie and Outsider. The first start builds the SFU image and can take several minutes. Later starts take well under a minute. Add `-- --no-open` to print the page URLs instead of opening them.
 
+`demo:start` also opens the [Milestone 5 admin dashboard](docs/milestone-5-dashboard.md) (`npm run demo:admin` reopens it). It shows the Raft replicas with their roles, terms and commit indexes, the Raft meeting assignment next to the PostgreSQL owner fence, the Chord ring with hop-by-hop lookups, Lamport-stamped messages between services, a fault and recovery timeline and a read-only SQL panel, with crash and restart buttons for every kind of process.
+
 `demo:status` prints the state of every component:
 
 ```text
@@ -54,6 +56,7 @@ The [demo guide](docs/single-computer-demo.md) has the full walkthrough with med
 | --- | --- |
 | `npm run demo:start` / `demo:status` / `demo:stop` | Start, inspect and stop the whole system. |
 | `npm run demo:open` | Open the participant pages again. |
+| `npm run demo:admin` | Open the admin dashboard again. |
 | `npm run demo:lookup` | Resolve the coordinator service record through the Chord ring and print the key and the result. |
 | `npm run demo:fail-helper` | Crash the Raft leader. The other two replicas elect a new leader. |
 | `npm run demo:restart-helper` | Restart the crashed replica and wait until it has caught up. |
@@ -128,6 +131,7 @@ Run `npm install` and `npm run build:coordinator` first. Docker must be running 
 | `npm run test:runtimes` | Go, Docker | The recovery tests plus discovered runtimes, runtime takeover and participant replay as real processes. |
 | `npm run test:groups` | Go, Docker, browser | Four browser sessions with private group publish and subscribe. |
 | `npm run test:browser` | Browser | The participant page controls. |
+| `npm run test:admin` | Go, Docker | The admin dashboard against real processes: Raft leader crash and restart, two meeting takeovers, a Chord lookup around a crashed peer, read-only SQL and access control. |
 | `npm run test:demo` | Go, Docker | The demo launcher end to end: start, Chord lookup, runtime failover, leader crash and rejoin, participant crash and restart, stop and resume. |
 | `npm run test:media` | Go, Docker, browser | Two-browser capture and playback through the SFU, and media takeover. |
 | `npm run test:consensus` | Go, gcc | The full Raft and coordinator suites under the race detector. |
