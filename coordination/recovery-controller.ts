@@ -63,14 +63,18 @@ export class RecoveryController {
       if (epoch !== this.epoch) { this.epoch = epoch; this.observations.clear(); }
       const meeting = state.meetings[meetingId];
       if (!meeting) throw new Error("UNKNOWN_MEETING");
+      if (meeting.closed) return "CLOSED"; // tombstone: never reassigned or reactivated
       const a = meeting.assignment;
       const key = `${meeting.generation}:${a?.phase}:${a?.renewalRevision}`;
       let observation = this.observations.get(meetingId);
       if (!observation || observation.key !== key) {
         observation = { key, since: this.now() }; this.observations.set(meetingId, observation);
       }
-      const eligible = candidates.filter(c => state.runtimes[c.runtimeId]?.incarnation === c.incarnation);
-      if (!a || this.now() - observation.since >= this.suspicionMs) {
+      const eligible = candidates.filter(c => state.runtimes[c.runtimeId]?.incarnation === c.incarnation && !state.runtimes[c.runtimeId]?.retired);
+      // A retired owner is drained at once: the higher generation's SQL fence
+      // seals its writes exactly as for a crashed owner.
+      const ownerRetired = !!a && state.runtimes[a.runtimeId]?.retired === true;
+      if (!a || ownerRetired || this.now() - observation.since >= this.suspicionMs) {
         const candidate = eligible.find(c => !a || c.runtimeId !== a.runtimeId || c.incarnation !== a.incarnation);
         if (!candidate) return "UNAVAILABLE";
         await commit(this.helper, { id: randomUUID(), kind: "assign", meetingId, runtimeId: candidate.runtimeId,

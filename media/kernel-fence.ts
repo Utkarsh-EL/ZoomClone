@@ -13,6 +13,15 @@ export class KernelFence {
     this.epoch = options.epoch; this.meetingId = options.meetingId;
     for (const c of options.callers) this.callers.set(`${c.nodeId}/${c.incarnation}`, 0);
   }
+  get meeting(): string { return this.meetingId; }
+  /** Hot caller refresh: unchanged incarnations keep their replay high-water
+   * mark; removed incarnations are fenced from then on; new ones start at 0. */
+  setCallers(callers: Pick<Identity, "nodeId" | "incarnation">[]): void {
+    if (!callers.length || callers.length > 128 || callers.some(c => ![c.nodeId, c.incarnation].every(id => UUID_PATTERN.test(id)))) throw new Error("INVALID_MEDIA_PROVISIONING");
+    const next = new Map<string, number>();
+    for (const c of callers) { const key = `${c.nodeId}/${c.incarnation}`; next.set(key, this.callers.get(key) ?? 0); }
+    this.callers.clear(); for (const [k, v] of next) this.callers.set(k, v);
+  }
   accept(packet: Envelope): void {
     const key = `${packet.nodeId}/${packet.incarnation}`, previous = this.callers.get(key);
     if (previous === undefined) throw new Error("UNAUTHORIZED");

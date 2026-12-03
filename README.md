@@ -2,6 +2,15 @@
 
 A local distributed meeting project built around Raft coordinator metadata, PostgreSQL meeting state, one fenced runtime per meeting, and namespaced 128-bit Chord discovery. Durable participant agents join, chat and reconnect/replay over the production WebSocket gateway. CLI and the secured loopback participant UI share one session, with roster, paged history, pending outcomes, share queue and local capture-owner controls. [Production media composition](docs/production-media.md) provides supervised microphone/camera/display/playback through provisioned runtimes/SFUs with fresh SQL authorization. Invite-only group chats support create/invite/accept/send/earlier history/leave with membership-based pub/sub. Meeting-code entry, disconnect grace and broader deployment remain unfinished.
 
+## Application (admin-first, fresh backend)
+
+```powershell
+npm run app        # opens Administration → Backend Setup → Start
+npm run app:stop
+```
+
+Choose independent counts of discovery peers, consensus nodes, meeting servers and media servers (1–5 each), then add/remove nodes live, create concurrent meetings from the dashboard or a client's home page, crash/restart/drain any node and use the restricted command console. See the [application guide](docs/application.md).
+
 ## Single-computer demo
 
 With Node.js, Go, Docker Desktop running and `npm install` completed:
@@ -53,6 +62,7 @@ See [participant sessions](docs/client-sessions.md) for runtime/agent configurat
 | `npm run test:storage` | Real PostgreSQL fencing, transactions, inspection and restart tests. |
 | `npm run test:recovery` | Storage checks plus crash/lost-reply ownership recovery. |
 | `npm run test:admin` | Real-process dashboard check: Raft leader crash/restart, two meeting takeovers, Chord repair/lookup, read-only SQL and access control. |
+| `npm run test:app` | Full application: fresh backend with even voters, two concurrent meetings on isolated SFU rooms, takeover, live consensus/discovery membership, server/media drains, close and fresh relaunch. |
 | `npm run test:runtimes` | Storage/recovery, discovered runtimes and production participant restart/takeover/replay checks. |
 
 ## Current implementation guides
