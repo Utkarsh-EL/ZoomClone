@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Administration</title>
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <header class="top">
+    <div class="crumb"><strong>Administration</strong> / <span id="crumb">Backend Setup</span></div>
+    <nav class="top-actions" id="top-actions"></nav>
+  </header>
+
+  <main id="setup" class="setup" hidden>
+    <section class="setup-box">
+      <h1>Backend Setup</h1>
+      <label class="field">Preset
+        <select id="preset"></select>
+      </label>
+      <p class="muted small" id="preset-note">No meetings or clients. Add them after starting.</p>
+      <h2>Initial Capacity</h2>
+      <div class="counts">
+        <label class="field">Discovery Peers <input type="number" id="discoveryPeers" min="1" max="5" step="1" inputmode="numeric"></label>
+        <label class="field">Consensus Nodes <input type="number" id="consensusNodes" min="1" max="5" step="1" inputmode="numeric"></label>
+        <label class="field">Meeting Servers <input type="number" id="meetingServers" min="1" max="5" step="1" inputmode="numeric"></label>
+        <label class="field">Media Servers <input type="number" id="mediaServers" min="1" max="5" step="1" inputmode="numeric"></label>
+      </div>
+      <ul class="hints" id="hints"></ul>
+      <div class="setup-foot">
+        <span class="muted small">Starts a fresh backend with no meetings or clients.</span>
+        <button class="primary" id="start" type="button">Start</button>
+      </div>
+      <ol class="progress" id="progress" hidden></ol>
+      <p class="error" id="setup-error" hidden></p>
+    </section>
+    <p class="muted small setup-after">You can add or remove nodes, create meetings and add clients after starting.</p>
+  </main>
+
+  <main id="lab" class="lab" hidden>
+    <div class="lab-head">
+      <h1>Running Lab</h1>
+      <div class="chips" id="chips"></div>
+    </div>
+    <div class="lab-grid" id="lab-grid">
+      <aside class="sidebar" id="sidebar">
+        <div class="side-head"><strong>Lab</strong><button class="link small" id="toggle-sidebar" type="button" aria-expanded="true">Collapse</button></div>
+        <nav id="tree" aria-label="Lab inventory"></nav>
+      </aside>
+      <section class="detail" id="detail" aria-live="polite"></section>
+      <section class="bottom" id="bottom">
+        <div class="bottom-head">
+          <div class="tabs" role="tablist">
+            <button role="tab" id="tab-logs" aria-selected="true">Logs</button>
+            <button role="tab" id="tab-console" aria-selected="false">Command Console</button>
+          </div>
+          <div class="bottom-tools">
+            <select id="log-source" aria-label="Log source"></select>
+            <button id="expand" type="button">Expand</button>
+          </div>
+        </div>
+        <div id="logs-pane" class="pane"><table class="logs"><thead><tr><th>Time</th><th>Lamport</th><th>Source</th><th>Event</th><th>Details</th></tr></thead><tbody id="logs"></tbody></table></div>
+        <div id="console-pane" class="pane" hidden>
+          <pre id="console-output" class="console-output">Type help for the supported commands.</pre>
+          <form id="console-form" class="console-form"><span aria-hidden="true">&gt;</span><input id="console-input" autocomplete="off" spellcheck="false" maxlength="2000" aria-label="Command"><button type="submit">Run</button></form>
+        </div>
+      </section>
+    </div>
+  </main>
+  <script src="/app.js" type="module"></script>
+</body>
+</html>

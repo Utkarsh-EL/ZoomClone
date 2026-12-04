@@ -6,7 +6,7 @@ import { DiscoveredHelpers } from "../coordination/discovered-helpers.ts";
 import { ControlWire } from "../coordination/wire.ts";
 import { ClientSession } from "./client-session.ts";
 import { SessionJournal } from "./session-journal.ts";
-import { participantResolver, type ParticipantRoute } from "./participant-transport.ts";
+import { participantResolver, ParticipantRoutes, type ParticipantRoute } from "./participant-transport.ts";
 import type { SessionTarget } from "./types.ts";
 import { serveBrowserAttachment, type BrowserOptions } from "./browser-attachment.ts";
 import { LocalMediaBridge } from "./local-media.ts";
@@ -36,7 +36,8 @@ export function startParticipant(config: ParticipantAgentConfig, report: (error?
     const helper = config.discovery ? new DiscoveredHelpers({ identity, token: config.helperToken, timeoutMs: config.helperTimeoutMs,
       discovery: new DiscoveryClient({ ...config.discovery, identity }, wire) }, wire)
       : new LeaderRoute(config.helpers.map(route => new HelperClient({ ...route, ...identity, token: config.helperToken, timeoutMs: config.helperTimeoutMs }, wire)));
-    const resolve = participantResolver({ ...identity, meetingId: config.target.meetingId, helper, routes: config.routes, timeoutMs: config.timeoutMs }, wire);
+    const routes = new ParticipantRoutes(config.routes);
+    const resolve = participantResolver({ ...identity, meetingId: config.target.meetingId, helper, routes, timeoutMs: config.timeoutMs }, wire);
     const session = new ClientSession(journal, resolve);
     const media = config.media ? new LocalMediaBridge(async (peerId, request, ownsCapture) => {
       // Lookup/connect has sent no media packet. Certify only this rejection as
@@ -51,6 +52,8 @@ export function startParticipant(config: ParticipantAgentConfig, report: (error?
     let closed: Promise<void> | undefined;
     let browser: ReturnType<typeof serveBrowserAttachment> | undefined;
     return { session, done,
+      /** Trusted local supervisor only (stdin control): refresh runtime routes. */
+      setRoutes(next: ParticipantRoute[]) { routes.replace(next); },
       openBrowser() {
         if (closed) throw new Error("PARTICIPANT_CLOSED");
         return browser ??= (async () => serveBrowserAttachment(session, { ...(config.browser ?? { address: "127.0.0.1:0" }), wire,

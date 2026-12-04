@@ -36,7 +36,7 @@ export async function serveBrowserAttachment(session: ClientSession, options: Br
     ["/attachment.js", "browser-attachment.js", "text/javascript"], ["/bootstrap.js", "browser-bootstrap.js", "text/javascript"],
     ["/participant-model.js", "participant-model.js", "text/javascript"],
     ["/group-model.js", "group-model.js", "text/javascript"], ["/group-controls.js", "group-controls.js", "text/javascript"],
-    ["/participant-media.js", "participant-media.js", "text/javascript"],
+    ["/participant-media.js", "participant-media.js", "text/javascript"], ["/meeting-shell.js", "meeting-shell.js", "text/javascript"],
   ]) {
     // The protocol-only service can also be used without the optional page adapter.
     const text = await readFile(new URL(file, import.meta.url), "utf8").catch(error => { if (error.code !== "ENOENT") throw error; return ""; });
@@ -66,7 +66,7 @@ export async function serveBrowserAttachment(session: ClientSession, options: Br
   }
   const server = createServer((request, response) => {
     const headers = { "Connection": "close", "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff",
-      "X-Frame-Options": "DENY", "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'" };
+      "X-Frame-Options": "DENY", "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'" };
     if (request.headers.host !== host || (request.headers.origin !== undefined && request.headers.origin !== origin)) {
       response.writeHead(403, headers).end(); return;
     }
