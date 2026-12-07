@@ -176,7 +176,7 @@ test("additive group schema upgrade preserves an existing cluster, commands and 
     await assert.rejects(Database.open({ connectionString: upgradeURL.href, clusterId }), /migration/);
     const upgraded = await Database.open({ connectionString: upgradeURL.href, clusterId, initialize: true });
     await upgraded.close(); assert.deepEqual(await snapshot(), before);
-    assert.equal((await old.query("SELECT max(version) AS version FROM public.zoom_schema_migrations")).rows[0].version, 3);
+    assert.equal((await old.query("SELECT max(version) AS version FROM public.zoom_schema_migrations")).rows[0].version, 4); // latest migration (004 adds admin inspection views)
   } finally {
     await old?.end();
     // Name is generated above, has only identifier characters, and belongs to this test.
