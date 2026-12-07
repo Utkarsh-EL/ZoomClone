@@ -13,6 +13,9 @@ export interface Attachment { id: string; revision: number }
 export interface CaptureLease { revision: number; owner: Attachment | null }
 export interface BrowserOptions {
   address: string; wire?: ControlWire; timeoutMs?: number; maxClients?: number;
+  /** Optional Client Home link (application backend only). Sent only to an
+   * authenticated attachment, because it carries the client's capability. */
+  homeUrl?: string;
   /** Optional production media composition; no credentials enter the page. */
   experimentalMedia?: { bundle: string; handle(peerId: string, request: MediaRequest, ownsCapture: () => boolean): Promise<unknown>; revoke(peerId: string): Promise<void> };
 }
@@ -24,6 +27,7 @@ const same = (a: Attachment | null, b: Attachment) => a?.id === b.id && a.revisi
 export async function serveBrowserAttachment(session: ClientSession, options: BrowserOptions) {
   const url = participantURL(options.address), timeout = participantTimeout(options.timeoutMs ?? 30000);
   const maxClients = options.maxClients ?? 8;
+  if (options.homeUrl !== undefined && !/^http:\/\/127\.0\.0\.1:\d{1,5}\/home#[0-9a-f-]{36}\.[a-f0-9]{64}$/.test(options.homeUrl)) throw new Error("INVALID_HOME_URL");
   if (!Number.isSafeInteger(maxClients) || maxClients < 1 || maxClients > 32) throw new Error("INVALID_ATTACHMENT_BOUNDS");
   const view = session.view(0, 1);
   const wire = options.wire ?? new ControlWire({ clusterId: view.clusterId, nodeId: view.participantId, incarnation: randomUUID() });
@@ -36,7 +40,7 @@ export async function serveBrowserAttachment(session: ClientSession, options: Br
     ["/attachment.js", "browser-attachment.js", "text/javascript"], ["/bootstrap.js", "browser-bootstrap.js", "text/javascript"],
     ["/participant-model.js", "participant-model.js", "text/javascript"],
     ["/group-model.js", "group-model.js", "text/javascript"], ["/group-controls.js", "group-controls.js", "text/javascript"],
-    ["/participant-media.js", "participant-media.js", "text/javascript"],
+    ["/participant-media.js", "participant-media.js", "text/javascript"], ["/meeting-shell.js", "meeting-shell.js", "text/javascript"],
   ]) {
     // The protocol-only service can also be used without the optional page adapter.
     const text = await readFile(new URL(file, import.meta.url), "utf8").catch(error => { if (error.code !== "ENOENT") throw error; return ""; });
@@ -66,7 +70,7 @@ export async function serveBrowserAttachment(session: ClientSession, options: Br
   }
   const server = createServer((request, response) => {
     const headers = { "Connection": "close", "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff",
-      "X-Frame-Options": "DENY", "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'" };
+      "X-Frame-Options": "DENY", "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'" };
     if (request.headers.host !== host || (request.headers.origin !== undefined && request.headers.origin !== origin)) {
       response.writeHead(403, headers).end(); return;
     }
@@ -132,7 +136,7 @@ export async function serveBrowserAttachment(session: ClientSession, options: Br
           if (!fields(body, ["version", "action", "token"])) throw new Error("INVALID_REQUEST");
           const attachment = { id: randomUUID(), revision: ++revision };
           identity = { nodeId: packet.nodeId, incarnation: packet.incarnation }; attached.set(socket, attachment);
-          result = { attachment, capture };
+          result = { attachment, capture, ...(options.homeUrl ? { homeUrl: options.homeUrl } : {}) };
         } else {
           if (!record(body.attachment) || !same(body.attachment as unknown as Attachment, ref) || !fields(body.attachment, ["id", "revision"])) throw new Error("STALE_ATTACHMENT");
           if (body.token !== undefined) throw new Error("INVALID_REQUEST");

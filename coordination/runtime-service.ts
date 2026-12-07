@@ -9,7 +9,7 @@ import { RuntimeAgent, type RuntimeOptions } from "./runtime-agent.ts";
 import { serveRuntime } from "./runtime-rpc.ts";
 import { serveParticipants } from "./participant-gateway.ts";
 import { ControlWire } from "./wire.ts";
-import { provisionMedia, type MediaRoute } from "../media/provision.ts";
+import { mediaRouteEffect, provisionMedia, type MediaRoute } from "../media/provision.ts";
 import type { RuntimeMedia } from "../media/runtime-media.ts";
 
 export interface MeetingRuntimeConfig extends Omit<RuntimeOptions, "incarnation"> {
@@ -53,7 +53,9 @@ export async function startMeetingRuntime(config: MeetingRuntimeConfig, report: 
     }
     agent = new RuntimeAgent(helper, store, { ...identity, runtimeId: config.runtimeId, expectedRevision: config.expectedRevision,
       intervalMs: config.intervalMs, readinessMs: config.readinessMs, maxMeetings: config.maxMeetings });
-    service = await serveRuntime(agent, { address: config.address, token: config.token, callers: config.callers, wire });
+    const installed = media;
+    service = await serveRuntime(agent, { address: config.address, token: config.token, callers: config.callers, wire,
+      ...(installed ? { media: { install: route => installed.install(mediaRouteEffect(route, wire)), remove: meetingId => installed.remove(meetingId) } } : {}) });
     if (config.participants) participants = await serveParticipants(agent, store, { ...config.participants, wire, media });
     const scheduled = agent.run({ signal: abort.signal, report });
     let closing: Promise<void> | undefined;

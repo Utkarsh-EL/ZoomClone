@@ -1,6 +1,6 @@
 import WebSocket from "ws";
 import type { HelperAccess, MetadataState } from "../coordination/helper-client.ts";
-import { ControlWire, MAX_ENVELOPE_BYTES, type Identity } from "../coordination/wire.ts";
+import { ControlWire, MAX_ENVELOPE_BYTES, UUID_PATTERN, type Identity } from "../coordination/wire.ts";
 import { record, validParticipantOwner, sameOwner, participantURL, participantTimeout, participantToken, PARTICIPANT_PROTOCOL } from "../coordination/participant-protocol.ts";
 import type { GroupCatalog, GroupReplay, MeetingCommand, Outcome, Owner, ParticipantCredential, Replay } from "../storage/types.ts";
 import { validCatalog, validGroupReplay } from "./group-validation.ts";
@@ -91,11 +91,26 @@ export class ParticipantConnection implements ParticipantTransport {
 
 /** READY metadata is a routing observation. The gateway validates readiness and
  * SQL ownership afresh; no participant receives PostgreSQL credentials. */
-export function participantResolver(options: Identity & { meetingId: string; helper: HelperAccess; routes: readonly ParticipantRoute[]; timeoutMs?: number }, sharedWire?: ControlWire): () => Promise<ParticipantConnection> {
+/** Trusted runtime route set. The local supervisor may replace it when
+ * runtimes are added or restarted; a route only names where to connect, and
+ * the Raft READY assignment plus fresh gateway authority still decide. */
+export class ParticipantRoutes {
+  private current: ParticipantRoute[] = [];
+  constructor(routes: readonly ParticipantRoute[]) { this.replace(routes); }
+  get list(): readonly ParticipantRoute[] { return this.current; }
+  replace(routes: readonly ParticipantRoute[]): void {
+    if (!Array.isArray(routes) || !routes.length || routes.length > 128 || !routes.every(r => r && typeof r === "object"
+      && UUID_PATTERN.test(r.runtimeId) && UUID_PATTERN.test(r.incarnation) && typeof r.address === "string" && r.address.length <= 64
+      && typeof r.token === "string" && r.token.length <= 256)) throw new Error("INVALID_PARTICIPANT_ROUTES");
+    this.current = structuredClone([...routes]);
+  }
+}
+export function participantResolver(options: Identity & { meetingId: string; helper: HelperAccess; routes: readonly ParticipantRoute[] | ParticipantRoutes; timeoutMs?: number }, sharedWire?: ControlWire): () => Promise<ParticipantConnection> {
   const identity = { clusterId: options.clusterId, nodeId: options.nodeId, incarnation: options.incarnation };
-  const wire = sharedWire ?? new ControlWire(identity), routes = structuredClone(options.routes);
-  if (!routes.length || routes.length > 128) throw new Error("INVALID_PARTICIPANT_ROUTES");
+  const wire = sharedWire ?? new ControlWire(identity);
+  const holder = options.routes instanceof ParticipantRoutes ? options.routes : new ParticipantRoutes(options.routes);
   return async () => {
+    const routes = holder.list;
     let state: MetadataState;
     try { state = await options.helper.call<MetadataState>("read"); }
     catch { throw new Error("AUTHORITY_UNAVAILABLE"); }

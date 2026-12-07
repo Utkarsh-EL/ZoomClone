@@ -7,7 +7,7 @@ export type Operation = "status" | "read" | "apply" | "configuration" | "add-non
 
 export interface MetadataCommand {
   id: string;
-  kind: "reserve" | "register" | "assign" | "activation-intent" | "confirm-ready" | "renew";
+  kind: "reserve" | "register" | "assign" | "activation-intent" | "confirm-ready" | "renew" | "close" | "retire";
   meetingId?: string;
   code?: string;
   runtimeId?: string;
@@ -38,11 +38,11 @@ export interface HelperStatus {
   configuration: Configuration; observation: string;
 }
 export interface Assignment { runtimeId: string; incarnation: string; attemptId: string; phase: "CANDIDATE" | "INTENT" | "READY"; renewalRevision: number }
-export interface MeetingMetadata { id: string; code: string; generation: number; assignment?: Assignment }
+export interface MeetingMetadata { id: string; code: string; generation: number; assignment?: Assignment; closed?: boolean }
 export interface MetadataState {
   version: number; cluster: string; highWater: number;
   meetings: Record<string, MeetingMetadata>;
-  runtimes: Record<string, { id: string; incarnation: string; revision: number }>;
+  runtimes: Record<string, { id: string; incarnation: string; revision: number; retired?: boolean }>;
 }
 
 export class RemoteError extends Error {

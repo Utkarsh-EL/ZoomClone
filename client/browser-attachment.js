@@ -11,6 +11,7 @@ export class BrowserAttachment extends EventTarget {
   readyState = "connecting";
   attachment = null;
   captureState = { revision: 0, owner: null };
+  homeUrl = null;
 
   static async connect() {
     const key = `zoom.attachment:${location.origin}`;
@@ -34,6 +35,7 @@ export class BrowserAttachment extends EventTarget {
     try {
       const result = await client.#call("attach", { token });
       client.attachment = result.attachment; client.captureState = result.capture; client.readyState = "attached";
+      if (typeof result.homeUrl === "string" && /^http:\/\/127\.0\.0\.1:\d{1,5}\/home#/.test(result.homeUrl)) client.homeUrl = result.homeUrl;
       return client;
     } catch (error) { client.close(); throw error; }
   }

@@ -22,7 +22,67 @@ try {
     load: key => JSON.parse(sessionStorage.getItem(key) || "null"),
     save: (key, value) => sessionStorage.setItem(key, JSON.stringify(value)),
   });
-  let timer, stopped = false, wasFollowing = false, participantMedia;
+  let timer, stopped = false, wasFollowing = false, participantMedia, leaveRequested = false, returning = false;
+  const tiles = new Map();
+  let selfVideo;
+  function renderTiles() {
+    const members = Object.entries(model.state?.members ?? {}).filter(([, member]) => member.joined);
+    const media = participantMedia?.media, cameras = new Map();
+    for (const consumer of media?.consumers.values() ?? []) {
+      if (consumer.source !== 'camera') continue;
+      cameras.set(consumer.participantId, consumer.element);
+      // Cameras whose roster entry has not arrived stay out of the share area.
+      if (!members.some(([id]) => id === consumer.participantId)) consumer.element.remove();
+    }
+    const track = media?.capture.tracks.get('camera')?.track;
+    if (track?.readyState === 'live' && members.some(([id]) => id === model.view?.participantId)) {
+      if (!selfVideo) {
+        selfVideo = document.createElement('video'); selfVideo.autoplay = true;
+        selfVideo.muted = true; selfVideo.playsInline = true;
+      }
+      if (selfVideo.srcObject?.getVideoTracks()[0] !== track) {
+        selfVideo.srcObject = new MediaStream([track]);
+        void selfVideo.play().catch(() => {});
+      }
+      cameras.set(model.view.participantId, selfVideo);
+    } else if (selfVideo) {
+      selfVideo.remove(); selfVideo.srcObject = null; selfVideo = undefined;
+    }
+    for (const [id, tile] of tiles) if (!members.some(([memberId]) => memberId === id)) {
+      tile.remove(); tiles.delete(id);
+    }
+    for (const [index, [id, member]] of members.entries()) {
+      let tile = tiles.get(id);
+      if (!tile) {
+        tile = document.createElement('div'); tile.className = 'tile'; tile.dataset.participantId = id;
+        const avatar = document.createElement('span'); avatar.className = 'avatar';
+        const label = document.createElement('span'); label.className = 'name';
+        tile.append(avatar, label); tiles.set(id, tile);
+      }
+      const avatar = tile.querySelector('.avatar'), label = tile.querySelector('.name');
+      const name = member.name, words = name.split(/\s+/).filter(Boolean);
+      avatar.textContent = (words.length > 1 ? words.map(word => word[0]).join('') : name).slice(0, 2).toUpperCase();
+      label.textContent = name + (id === model.view?.participantId ? ' (You)' : '');
+      const video = cameras.get(id);
+      for (const old of tile.querySelectorAll('video')) if (old !== video) old.remove();
+      avatar.hidden = !!video;
+      if (video) {
+        video.controls = false; video.setAttribute('aria-label', `${name}'s camera`);
+        if (video.parentNode !== tile) tile.insertBefore(video, label);
+      }
+      if ($('tiles').children[index] !== tile) $('tiles').insertBefore(tile, $('tiles').children[index] ?? null);
+    }
+    document.body.style.setProperty('--tiles', String(Math.max(1, Math.ceil(Math.sqrt(members.length || 1)))));
+  }
+  // Application clients return to their Client Home after leaving. The agent
+  // stops once the leave is durable, so a closed attachment after this tab
+  // asked to leave also counts. Demo participants have no home link.
+  function returnHomeAfterLeave() {
+    if (returning || !attachment.homeUrl || !(model.left || (leaveRequested && !model.attached))) return;
+    returning = true; text("composer-help", "You left the meeting. Returning to Client Home…");
+    $("error").hidden = false; text("error", "You left the meeting. Returning to Client Home…");
+    setTimeout(() => location.assign(attachment.homeUrl), 1200);
+  }
   const participantName = id => model.state?.members[id]?.name ?? (id === model.view?.participantId ? model.view.name : `Participant ${String(id).slice(0, 8)}`);
   const groups = mountGroups(attachment, model, participantName);
   function render() {
@@ -72,10 +132,12 @@ try {
     list("share-queue", [state?.queue, members], () => (state?.queue ?? []).map(request => node("li", `${participantName(request.participantId)}${request.participantId === v.participantId ? " (you)" : ""}`)));
     $("share-request").hidden = !!model.ownShare;
     $("share-request").disabled = !model.canSubmit || model.sharePending || !state;
-    text("share-request", model.sharePending ? "Share command pending…" : "Request share turn");
+    text("share-request", model.sharePending ? "Pending…" : "Request Share");
     $("share-release").hidden = !model.ownShare;
     $("share-release").disabled = !model.canSubmit || model.sharePending;
-    text("share-release", model.sharePending ? "Share command pending…" : model.sharePosition ? "Cancel queued request" : "Release share turn");
+    text("share-release", model.sharePending ? "Pending…" : model.sharePosition ? "Cancel Request" : "Release Turn");
+    // Queue position sits under the share icon; the control keeps a fixed width.
+    if ($("share-position")) text("share-position", model.ownShare ? (model.sharePosition ? `Queue · ${model.sharePosition}` : "Your Turn") : state?.queue?.length ? `Queue ${state.queue.length}` : "");
     const owner = attachment.captureState.owner;
     text("capture-status", !model.attached ? "Ownership unknown while this tab is detached. Reattach to inspect it." : attachment.ownsCapture ? "This tab owns the local capture lease." : owner ? `Another tab owns the local capture lease (${owner.id.slice(0, 8)}).` : "No browser owns capture.");
     $("capture-claim").hidden = attachment.ownsCapture;
@@ -116,27 +178,31 @@ try {
     renderMedia();
   }
   function renderMedia() {
+    renderTiles();
     if (!participantMedia) return;
     const controller = participantMedia, media = controller.media, capture = media.capture;
     text('media-status', controller.exhausted ? 'Media unavailable. Automatic retries stopped.' : !controller.enabled ? 'Media is off.' : media.state === 'ready' ? 'Media connected. Sources publish only when started below.' : `Media ${media.state} · rebuild attempt ${controller.attempts} of 3.`);
     $('media-connect').hidden = controller.enabled && !controller.exhausted;
     $('media-connect').disabled = !controller.eligible;
-    text('media-connect', controller.exhausted ? 'Retry media' : 'Connect media');
+    text('media-connect', controller.exhausted ? 'Retry Media' : 'Connect Media');
     $('media-disconnect').hidden = !controller.enabled;
     const names = { mic: 'Microphone', camera: 'Camera', screen: 'Display' };
     for (const source of ['mic', 'camera', 'screen']) {
       const entry = capture.tracks.get(source), pending = capture.pending.has(source), active = entry?.track.readyState === 'live';
       text(`${source}-status`, `${names[source]} ${pending ? 'awaiting permission' : active ? media.state === 'ready' && media.producers.has(entry.producer?.id) ? 'publishing' : 'captured · publication unavailable' : 'off'}`);
-      text(`media-${source}`, pending ? `Cancel ${names[source].toLowerCase()}` : active ? source === 'screen' ? 'Stop display and release turn' : `Turn ${names[source].toLowerCase()} off` : source === 'screen' ? 'Share display' : `Turn ${names[source].toLowerCase()} on`);
+      const short = { mic: ['Unmute', 'Mute'], camera: ['Start Video', 'Stop Video'], screen: ['Share Screen', 'Stop Sharing'] }[source];
+      text(`media-${source}`, pending ? 'Cancel' : active ? short[1] : short[0]);
+      $(`media-${source}`).setAttribute('aria-pressed', String(active));
       $(`media-${source}`).disabled = !active && !pending && (!controller.canStart || (source === 'screen' && model.state?.holder?.participantId !== model.view?.participantId));
     }
     $('media-release-review').hidden = !capture.releaseNeedsReview;
     text('playback-status', `Remote playback ${media.playback} · ${media.consumers.size} received sources.`);
-    text('media-play', ['playing', 'starting'].includes(media.playback) ? 'Mute playback' : 'Play with sound');
+    text('media-play', ['playing', 'starting'].includes(media.playback) ? 'Mute Sound' : 'Play Sound');
     $('media-play').disabled = !media.consumers.size;
     $('media-error').hidden = !controller.error; text('media-error', controller.error);
   }
   model.addEventListener("change", render);
+  model.addEventListener("change", returnHomeAfterLeave);
   $("chat-input").addEventListener("input", () => { $("send").disabled = !model.canSubmit || !$("chat-input").value.trim(); });
   $("chat-form").addEventListener("submit", async event => {
     event.preventDefault(); const content = $("chat-input").value;
@@ -151,7 +217,7 @@ try {
   $("capture-release").addEventListener("click", () => model.capture("release"));
   $("leave").addEventListener("click", () => { $("leave-confirm").hidden = false; $("leave-cancel").focus(); });
   $("leave-cancel").addEventListener("click", () => { $("leave-confirm").hidden = true; $("leave").focus(); });
-  $("leave-submit").addEventListener("click", () => model.submit({ type: "leave" }));
+  $("leave-submit").addEventListener("click", () => { leaveRequested = true; return model.submit({ type: "leave" }); });
   $("reviewed").addEventListener("click", () => model.reviewUncertain());
   $("reattach").addEventListener("click", () => location.reload());
   async function poll() {
@@ -167,13 +233,28 @@ try {
       const media = new MediaLab(attachment, { release: grant => model.releaseCaptured(grant), container: $('remote-media') });
       participantMedia = new ParticipantMedia(model, attachment, media); globalThis.participantMedia = participantMedia;
       participantMedia.addEventListener('change', renderMedia); $('media-section').hidden = false;
-      $('media-connect').addEventListener('click', () => { void participantMedia.enable(); });
-      $('media-disconnect').addEventListener('click', () => participantMedia.disable());
+      $('media-connect').addEventListener('click', () => { sessionStorage.removeItem('zoomMediaOff'); void participantMedia.enable(); });
+      $('media-disconnect').addEventListener('click', () => { sessionStorage.setItem('zoomMediaOff', '1'); participantMedia.disable(); });
+      // Media connects by default: claim the local capture lease if no other tab
+      // holds it (claiming opens no device) and connect the transports, so
+      // Unmute and Start Video work right away. Disconnect Media turns this off
+      // for this tab until Connect Media is chosen again.
+      let autoStarted = false;
+      const autoConnect = async () => {
+        if (autoStarted || stopped || sessionStorage.getItem('zoomMediaOff') || !participantMedia.eligible) return;
+        autoStarted = true;
+        if (!attachment.captureState.owner && model.canSubmit) await model.capture('claim').catch(() => {});
+        if (!participantMedia.enabled) void participantMedia.enable();
+      };
+      model.addEventListener('change', () => { void autoConnect(); }); void autoConnect();
+      // Browsers block sound until the page gets a user gesture: start playback on the first one.
+      let soundMuted = false;
+      addEventListener('pointerdown', event => { if (!soundMuted && event.target?.id !== 'media-play' && media.consumers.size && !['playing', 'starting'].includes(media.playback)) media.play(); });
       for (const source of ['mic', 'camera', 'screen']) $(`media-${source}`).addEventListener('click', () => {
         if (media.capture.tracks.has(source) || media.capture.pending.has(source)) void participantMedia.stop(source);
         else void participantMedia.start(source);
       });
-      $('media-play').addEventListener('click', () => { if (['playing', 'starting'].includes(media.playback)) media.mute(); else media.play(); });
+      $('media-play').addEventListener('click', () => { if (['playing', 'starting'].includes(media.playback)) { soundMuted = true; media.mute(); } else { soundMuted = false; media.play(); } });
       renderMedia();
     }
   }

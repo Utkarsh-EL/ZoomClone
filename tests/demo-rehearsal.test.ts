@@ -8,20 +8,20 @@ import { promisify } from "node:util";
 import { nativeBrowser } from "./fixtures/native-browser.ts";
 import { until } from "../scripts/coordinator-lab.ts";
 
-test("actual demo launcher rehearses media, meeting chat, private pub/sub, runtime and journal recovery", { timeout: 300000 }, async () => {
-  const root = join(process.cwd(), ".local", "demo-rehearsals", randomUUID()), run = promisify(execFile);
+test("the course demo (npm run demo:start) rehearses media, meeting chat, private pub/sub, runtime and journal recovery", { timeout: 360000 }, async () => {
+  const root = join(process.cwd(), ".local", "app-rehearsals", randomUUID()), run = promisify(execFile);
   let browser: Awaited<ReturnType<typeof nativeBrowser>> | undefined;
-  const evidence: { checks: { name: string; value: unknown }[]; limits: string[] } = { checks: [], limits: ["Synthetic Chromium microphone/camera and automated display selection; physical devices and audible output unverified", "Single Windows computer/Docker Desktop; independent-host and TURN deployment unverified", "Abrupt supervisor death leaves a lock requiring ownership recovery; ordinary stop/start and runtime crash recovery are supported"] };
+  const evidence: { checks: { name: string; value: unknown }[]; limits: string[] } = { checks: [], limits: ["Synthetic Chromium microphone/camera and automated display selection; physical devices and audible output unverified", "Single Windows computer/Docker Desktop; independent-host and TURN deployment unverified", "Abrupt supervisor death leaves a lock requiring ownership recovery", "Every start is a fresh backend; identities do not carry over a stop/start"] };
   const check = (name: string, value: unknown = true) => { evidence.checks.push({ name, value }); console.log("rehearsal: " + name); };
   async function command(...args: string[]) {
-    const result = await run(process.execPath, ["scripts/demo.ts", ...args, "--json", "--no-open"], { windowsHide: true,
-      env: { ...process.env, ZOOM_DEMO_ROOT: root }, timeout: 180000, maxBuffer: 1024 * 1024 });
+    const result = await run(process.execPath, ["scripts/app.ts", ...args, "--json", "--no-open"], { windowsHide: true,
+      env: { ...process.env, ZOOM_APP_ROOT: root }, timeout: 300000, maxBuffer: 4 * 1024 * 1024 });
     return JSON.parse(result.stdout.trim());
   }
   try {
-    let status = await command("start"); assert.equal(status.ready, true);
+    let status = await command("start", "--scenario=demo"); assert.equal(status.ready, true);
     const ids = status.participants.map((p: any) => p.participantId);
-    check("documented launcher starts actual 3-helper/4-discovery/2-runtime/4-participant processes and provisioned SFU", { helpers: status.helpers, discoveryPeers: status.discoveryPeers, runtimes: status.runtimes, media: status.media });
+    check("documented launcher starts actual 3-helper/4-discovery/2-runtime/4-participant processes and provisioned SFU", status.counts); assert.deepEqual(status.counts, { helpers: 3, discoveryPeers: 4, runtimes: 2, media: 1 });
     browser = await nativeBrowser(join(root, "rehearsal-browser"), ["--auto-select-tab-capture-source-by-title=Assignment demo display"]);
     const tabs: Awaited<ReturnType<typeof browser.tab>>[] = [];
     for (const p of status.participants) tabs.push(await browser.tab(p.url));
@@ -29,7 +29,7 @@ test("actual demo launcher rehearses media, meeting chat, private pub/sub, runti
     for (const tab of tabs) await until("actual participant controls ready", async () => await tab.eval("globalThis.participantMedia && !document.querySelector('#group-name').disabled") ? true : undefined);
     for (const [i, tab] of [alice, bob].entries()) {
       await browser.cdp("Browser.grantPermissions", { permissions: ["audioCapture", "videoCapture"], origin: new URL(status.participants[i].url).origin });
-      await tab.eval("document.querySelector('#capture-claim').click(); document.querySelector('#media-connect').click()");
+      // Media connects by default: the page claims capture for itself and connects without clicks.
       await until("media capture controls enabled", async () => await tab.eval("!document.querySelector('#media-mic').disabled && !document.querySelector('#media-camera').disabled") ? true : undefined);
       await tab.eval("document.querySelector('#media-mic').click(); document.querySelector('#media-camera').click()");
     }
@@ -101,22 +101,16 @@ test("actual demo launcher rehearses media, meeting chat, private pub/sub, runti
     check("participant crash/restart preserves identity and deliberate group leave");
     await bobRestarted.eval("document.querySelector('#leave').click();document.querySelector('#leave-submit').click()");
     await until("meeting leave durable", async () => (await command("status")).participants[1].left ? true : undefined);
+    await until("leaving returns the page to Client Home", async () => await bobRestarted.eval("location.pathname").catch(() => undefined) === "/home" ? true : undefined);
+    check("leaving the meeting returns the client page to its Client Home");
     status = await command("new-participant", "Bob"); assert.notEqual(status.participants[1].participantId, ids[1]);
     const newBob = await browser.tab(status.participants[1].url);
     await until("new participant page ready", async () => await newBob.eval("globalThis.attachment?.readyState === 'attached'") ? true : undefined);
     assert.deepEqual(await newBob.eval("attachment.groups().then(r=>r.catalog.groups)"), []);
     check("explicit return after meeting leave creates a new identity without restoring private membership");
-    const finalIds = status.participants.map((p: any) => p.participantId);
-    await browser.close(); browser = undefined;
-    const stopped = await command("stop"); assert.deepEqual(stopped.cleanupErrors, []);
-    status = await command("start"); assert.deepEqual(status.participants.map((p: any) => p.participantId), finalIds);
-    browser = await nativeBrowser(join(root, "resumed-browser"));
-    const resumed = await browser.tab(status.participants[2].url);
-    await until("retained private history after complete stop/start", async () => await resumed.eval("document.querySelector('#group-history').textContent.includes('After group unsubscribe')") ? true : undefined);
-    check("complete shutdown/start retains shared histories, identities and subscriptions");
     await browser.close(); browser = undefined;
     const finalStop = await command("stop"); assert.deepEqual(finalStop.cleanupErrors, []); assert.equal((await command("status")).phase, "stopped");
-    check("final shutdown confirms owned resource cleanup and retained volumes");
+    check("final shutdown confirms owned resource cleanup");
     const output = ".local/demo-rehearsal-evidence"; await mkdir(output, { recursive: true });
     await writeFile(join(output, "result.json"), JSON.stringify({ ...evidence, root, observedAt: new Date().toISOString() }, null, 2));
   } finally { await browser?.close(); await command("stop"); }

@@ -250,7 +250,9 @@ export class DiscoveryNode {
     if (!this.joined) throw new Error("NOT_JOINED");
     if (!object(body)) throw new Error("INVALID_DISCOVERY_REQUEST");
     switch (body.operation) {
-      case "status": return { self: wire(this.self), predecessor: this.previous && wire(this.previous), successors: this.next.map(wire) };
+      case "status": return { self: wire(this.self), predecessor: this.previous && wire(this.previous), successors: this.next.map(wire),
+        // Observability only: distinct finger targets. Routing callers ignore this field.
+        fingers: unique(this.table.filter((p): p is DiscoveryPeer => p !== null)).slice(0, 16).map(wire) };
       case "notify": {
         const peer = this.peer(body.peer);
         if (peer.nodeId === this.self.nodeId) {

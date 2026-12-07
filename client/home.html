@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Meetings</title>
+  <style>
+    :root { --blue:#2463d4; --blue-soft:#e8f0fd; --line:#d8dfe8; --muted:#617084; --ink:#1c2533; --red:#b42318; font-family:"Segoe UI",system-ui,-apple-system,sans-serif; color:var(--ink); background:#f3f5f8; }
+    * { box-sizing:border-box } body { margin:0; min-height:100vh; display:grid; place-items:center; padding:24px }
+    main { width:min(560px,100%); display:grid; gap:14px }
+    .choices { display:grid; grid-template-columns:1fr 1fr; gap:14px }
+    .choice { background:#fff; border:1px solid var(--line); border-radius:10px; padding:26px 12px 18px; display:grid; justify-items:center; gap:12px; cursor:pointer; font:inherit; font-size:14px; color:var(--ink) }
+    .choice[aria-pressed="true"] { border-color:var(--blue); box-shadow:0 0 0 1px var(--blue) }
+    .choice:focus-visible, input:focus-visible, button:focus-visible { outline:2px solid var(--blue); outline-offset:2px }
+    .icon { width:44px; height:44px; border-radius:10px; display:grid; place-items:center; background:var(--blue-soft); color:var(--blue) }
+    .choice.create .icon { background:var(--blue); color:#fff }
+    form { background:#fff; border:1px solid var(--line); border-radius:10px; padding:18px 18px 16px; display:grid; gap:12px }
+    .fields { display:grid; grid-template-columns:1fr 1fr; gap:12px }
+    label { display:grid; gap:6px; font-size:12px; font-weight:600 }
+    input { font:inherit; font-size:13px; font-weight:400; padding:8px 10px; border:1px solid var(--line); border-radius:6px; width:100% }
+    .foot { display:flex; justify-content:flex-end; gap:10px; align-items:center }
+    button.go { font:inherit; font-size:13px; background:var(--blue); color:#fff; border:1px solid var(--blue); border-radius:6px; padding:7px 18px; cursor:pointer }
+    button.go:disabled { opacity:.5; cursor:progress }
+    .status { font-size:13px; color:var(--muted); min-height:18px } .status.bad { color:var(--red) }
+    @media (max-width:440px) { .choices, .fields { grid-template-columns:1fr } }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="choices">
+      <button class="choice create" type="button" id="mode-create" aria-pressed="true"><span class="icon" aria-hidden="true">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="6" width="14" height="12" rx="2"/><path d="M16 10l6-3v10l-6-3"/></svg></span>Create Meeting</button>
+      <button class="choice" type="button" id="mode-join" aria-pressed="false"><span class="icon" aria-hidden="true">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 3h4a2 2 0 012 2v14a2 2 0 01-2 2h-4"/><path d="M10 17l5-5-5-5"/><path d="M15 12H3"/></svg></span>Join Meeting</button>
+    </div>
+    <form id="form">
+      <div class="fields">
+        <label>Your Name <input id="name" maxlength="40" autocomplete="name" required></label>
+        <label id="second-label"><span id="second-name">Meeting Title</span> <input id="second" maxlength="60" required></label>
+      </div>
+      <div class="foot"><span class="status" id="status" role="status"></span><button class="go" id="go" type="submit">Continue</button></div>
+    </form>
+  </main>
+  <script src="/home.js" type="module"></script>
+</body>
+</html>

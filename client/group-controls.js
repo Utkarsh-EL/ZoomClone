@@ -46,8 +46,10 @@ export function mountGroups(attachment, participant, participantName) {
       historySignature = nextSignature;
       $('group-history').replaceChildren(...(events.length ? events.map(e => {
         const li = document.createElement('li'), p = e.payload;
-        if (e.kind === 'group-chat') { const heading = node('strong', participantName(p.participantId)); li.append(heading, node('p', p.content)); }
-        else { li.className = 'system-event'; li.append(node('span', e.kind === 'group-created' ? `${participantName(p.participantId)} created the group` : e.kind === 'group-joined' ? `${participantName(p.participantId)} joined` : e.kind === 'group-left' ? `${participantName(p.participantId)} left` : `${participantName(p.participantId)} invited ${participantName(p.invitedParticipantId)}`)); }
+        const sequence = node('span', `#${e.seq}`); sequence.className = 'sequence';
+        // Same layout as the Everyone chat: name and sequence on one line, the message below.
+        if (e.kind === 'group-chat') { const heading = document.createElement('div'); heading.className = 'event-heading'; heading.append(node('strong', participantName(p.participantId)), sequence); const message = node('p', p.content); message.className = 'message'; li.append(heading, message); }
+        else { li.className = 'system-event'; const heading = document.createElement('div'); heading.className = 'event-heading'; heading.append(node('span', e.kind === 'group-created' ? `${participantName(p.participantId)} created the group` : e.kind === 'group-joined' ? `${participantName(p.participantId)} joined` : e.kind === 'group-left' ? `${participantName(p.participantId)} left` : `${participantName(p.participantId)} invited ${participantName(p.invitedParticipantId)}`), sequence); li.append(heading); }
         return li;
       }) : [node('li', selected?.membership === 'invited' ? 'Accept your invitation to receive group messages.' : 'No downloaded group messages yet.')]));
       if (model.followLatest) $('group-history').scrollTop = $('group-history').scrollHeight;

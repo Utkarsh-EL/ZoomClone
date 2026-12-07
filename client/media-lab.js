@@ -121,7 +121,8 @@ export class MediaLab extends EventTarget {
       if (producer.participantId === id || this.consumers.has(producer.id)) continue;
       const options = await this.call({ action: 'consume', producerId: producer.id, rtpCapabilities: device.recvRtpCapabilities ?? device.rtpCapabilities }, false, revision);
       const consumer = await recv.consume(options);
-      if (!this.current(revision)) { consumer.close(); throw new Error('MEDIA_CANCELED'); } consumer.source = producer.source;
+      if (!this.current(revision)) { consumer.close(); throw new Error('MEDIA_CANCELED'); }
+      consumer.source = producer.source; consumer.participantId = producer.participantId;
       const element = document.createElement(consumer.kind === 'video' ? 'video' : 'audio');
       element.autoplay = true; element.muted = !this.#sound; element.playsInline = true; element.controls = consumer.kind === 'video'; element.setAttribute('aria-label', `Remote ${producer.source}`);
       element.srcObject = new MediaStream([consumer.track]); (this.container ?? document.body).append(element);

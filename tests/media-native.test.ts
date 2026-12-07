@@ -1,3 +1,4 @@
+import { mediaImageTag } from "../scripts/media-image.ts";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -69,12 +70,13 @@ test("two native browsers exchange SFU capture under SQL/runtime and local lease
     const remote = new RemoteRuntime({ clusterId, runtimeId, incarnation, address: runtime.address, token: runtimeToken, identity, timeoutMs: 800 });
     const nextRemote = new RemoteRuntime({ clusterId, runtimeId: successorId, incarnation: successorIncarnation, address: successor.address, token: runtimeToken, identity, timeoutMs: 800 });
     await until("registered media runtime", async () => await remote.available() ? true : undefined);
-    await helper.call("apply", { command: { id: randomUUID(), kind: "reserve", meetingId, code: "media-" + meetingId.slice(0, 8) } });
+    // A write must reach the current Raft leader; a follower answers "node is not the leader".
+    await helpers.connection(await helpers.leader()).call("apply", { command: { id: randomUUID(), kind: "reserve", meetingId, code: "media-" + meetingId.slice(0, 8) } });
     let controllerLeader = await helpers.leader();
     let controller = new RecoveryController(helpers.connection(controllerLeader), store, { clusterId, suspicionMs: 1500 });
     await until("active media meeting", async () => await controller.tick(meetingId, await availableRuntimes([remote])) === "READY" ? true : undefined);
     storage.docker(["run", "--detach", "--name", name, "--label", `org.zoomclone.lab=${name}`, "--publish", `127.0.0.1:${controlPort}:8080/tcp`, "--publish", `127.0.0.1:${mediaPort}:${mediaPort}/tcp`, "--publish", `127.0.0.1:${mediaPort}:${mediaPort}/udp`,
-      ...["MEDIA_CLUSTER_ID", "MEDIA_NODE_ID", "MEDIA_MEETING_ID", "MEDIA_CALLERS", "MEDIA_TOKEN", "MEDIA_PORT"].flatMap(key => ["--env", key]), "zoomclone-media-feasibility:3.32.2"],
+      ...["MEDIA_CLUSTER_ID", "MEDIA_NODE_ID", "MEDIA_MEETING_ID", "MEDIA_CALLERS", "MEDIA_TOKEN", "MEDIA_PORT"].flatMap(key => ["--env", key]), mediaImageTag()],
       { MEDIA_CLUSTER_ID: clusterId, MEDIA_NODE_ID: nodeId, MEDIA_MEETING_ID: meetingId, MEDIA_CALLERS: JSON.stringify([{ nodeId: runtimeId, incarnation }, { nodeId: successorId, incarnation: successorIncarnation }]), MEDIA_TOKEN: token, MEDIA_PORT: String(mediaPort) });
     container = true;
     for (const person of ["Alice", "Bob"]) {
