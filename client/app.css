@@ -101,3 +101,7 @@ table.logs td:last-child { white-space:normal; word-break:break-all; min-width:2
   .lab { padding:14px } .lab-grid, .lab-grid.collapsed { grid-template-columns:1fr } .sidebar { grid-row:auto; position:static; max-height:none }
   .top { padding:12px 14px }
 }
+.overview-row { margin:8px 6px 2px; padding-left:12px; font-weight:600 }
+.detail > .back { padding:12px 20px 0 }
+.hops li.bad, li.bad { color:var(--red) }
+.lookup { display:grid; gap:6px }

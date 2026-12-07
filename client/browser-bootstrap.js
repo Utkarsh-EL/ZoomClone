@@ -22,7 +22,16 @@ try {
     load: key => JSON.parse(sessionStorage.getItem(key) || "null"),
     save: (key, value) => sessionStorage.setItem(key, JSON.stringify(value)),
   });
-  let timer, stopped = false, wasFollowing = false, participantMedia;
+  let timer, stopped = false, wasFollowing = false, participantMedia, leaveRequested = false, returning = false;
+  // Application clients return to their Client Home after leaving. The agent
+  // stops once the leave is durable, so a closed attachment after this tab
+  // asked to leave also counts. Demo participants have no home link.
+  function returnHomeAfterLeave() {
+    if (returning || !attachment.homeUrl || !(model.left || (leaveRequested && !model.attached))) return;
+    returning = true; text("composer-help", "You left the meeting. Returning to Client Home…");
+    $("error").hidden = false; text("error", "You left the meeting. Returning to Client Home…");
+    setTimeout(() => location.assign(attachment.homeUrl), 1200);
+  }
   const participantName = id => model.state?.members[id]?.name ?? (id === model.view?.participantId ? model.view.name : `Participant ${String(id).slice(0, 8)}`);
   const groups = mountGroups(attachment, model, participantName);
   function render() {
@@ -141,6 +150,7 @@ try {
     $('media-error').hidden = !controller.error; text('media-error', controller.error);
   }
   model.addEventListener("change", render);
+  model.addEventListener("change", returnHomeAfterLeave);
   $("chat-input").addEventListener("input", () => { $("send").disabled = !model.canSubmit || !$("chat-input").value.trim(); });
   $("chat-form").addEventListener("submit", async event => {
     event.preventDefault(); const content = $("chat-input").value;
@@ -155,7 +165,7 @@ try {
   $("capture-release").addEventListener("click", () => model.capture("release"));
   $("leave").addEventListener("click", () => { $("leave-confirm").hidden = false; $("leave-cancel").focus(); });
   $("leave-cancel").addEventListener("click", () => { $("leave-confirm").hidden = true; $("leave").focus(); });
-  $("leave-submit").addEventListener("click", () => model.submit({ type: "leave" }));
+  $("leave-submit").addEventListener("click", () => { leaveRequested = true; return model.submit({ type: "leave" }); });
   $("reviewed").addEventListener("click", () => model.reviewUncertain());
   $("reattach").addEventListener("click", () => location.reload());
   async function poll() {
@@ -171,13 +181,28 @@ try {
       const media = new MediaLab(attachment, { release: grant => model.releaseCaptured(grant), container: $('remote-media') });
       participantMedia = new ParticipantMedia(model, attachment, media); globalThis.participantMedia = participantMedia;
       participantMedia.addEventListener('change', renderMedia); $('media-section').hidden = false;
-      $('media-connect').addEventListener('click', () => { void participantMedia.enable(); });
-      $('media-disconnect').addEventListener('click', () => participantMedia.disable());
+      $('media-connect').addEventListener('click', () => { sessionStorage.removeItem('zoomMediaOff'); void participantMedia.enable(); });
+      $('media-disconnect').addEventListener('click', () => { sessionStorage.setItem('zoomMediaOff', '1'); participantMedia.disable(); });
+      // Media connects by default: claim the local capture lease if no other tab
+      // holds it (claiming opens no device) and connect the transports, so
+      // Unmute and Start Video work right away. Disconnect Media turns this off
+      // for this tab until Connect Media is chosen again.
+      let autoStarted = false;
+      const autoConnect = async () => {
+        if (autoStarted || stopped || sessionStorage.getItem('zoomMediaOff') || !participantMedia.eligible) return;
+        autoStarted = true;
+        if (!attachment.captureState.owner && model.canSubmit) await model.capture('claim').catch(() => {});
+        if (!participantMedia.enabled) void participantMedia.enable();
+      };
+      model.addEventListener('change', () => { void autoConnect(); }); void autoConnect();
+      // Browsers block sound until the page gets a user gesture: start playback on the first one.
+      let soundMuted = false;
+      addEventListener('pointerdown', event => { if (!soundMuted && event.target?.id !== 'media-play' && media.consumers.size && !['playing', 'starting'].includes(media.playback)) media.play(); });
       for (const source of ['mic', 'camera', 'screen']) $(`media-${source}`).addEventListener('click', () => {
         if (media.capture.tracks.has(source) || media.capture.pending.has(source)) void participantMedia.stop(source);
         else void participantMedia.start(source);
       });
-      $('media-play').addEventListener('click', () => { if (['playing', 'starting'].includes(media.playback)) media.mute(); else media.play(); });
+      $('media-play').addEventListener('click', () => { if (['playing', 'starting'].includes(media.playback)) { soundMuted = true; media.mute(); } else { soundMuted = false; media.play(); } });
       renderMedia();
     }
   }

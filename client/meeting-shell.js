@@ -29,7 +29,15 @@ function showChannel(next) {
   $("chat-title").textContent = next === "everyone" ? "Meeting Chat" : next === "new" ? "New Group" : "Group Chat";
 }
 $("channel-everyone").addEventListener("click", () => showChannel("everyone"));
-$("channel-add").addEventListener("click", () => { showChannel("new"); $("group-name").focus(); });
+$("channel-add").addEventListener("click", () => { showChannel("new"); $("group-details").open = true; $("group-name").focus(); });
+// Group details (create, select, invite, membership) can be hidden to leave room for the chat.
+// The choice is remembered for this tab; an invitation or an error opens them again.
+const details = $("group-details");
+if (sessionStorage.getItem("zoomGroupDetails") === "closed") details.open = false;
+const detailsHint = () => { $("group-details-hint").textContent = details.open ? "Hide" : "Show"; };
+details.addEventListener("toggle", () => { sessionStorage.setItem("zoomGroupDetails", details.open ? "open" : "closed"); detailsHint(); });
+new MutationObserver(() => { if (!$("group-join").hidden || !$("group-error").hidden) details.open = true; }).observe($("group-section"), { attributes: true, subtree: true, attributeFilter: ["hidden"] });
+detailsHint();
 function syncChannels() {
   const options = [...$("group-select").options].filter(o => o.value && !$("group-select").disabled);
   const signature = options.map(o => o.value + o.textContent).join("|");

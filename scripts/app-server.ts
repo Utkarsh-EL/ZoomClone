@@ -99,10 +99,15 @@ export class AppServer {
     }
     if (this.stack && this.stack.phase === "cleanup-incomplete") throw new Error("PREVIOUS_BACKEND_CLEANUP_INCOMPLETE_SEE_LOGS");
     const config = validateConfig(input.config);
+    if (input.scenario !== undefined && input.scenario !== "demo") throw new Error("UNKNOWN_SCENARIO");
     const runId = randomUUID(), root = join(this.root, "runs", runId);
     await mkdir(root, { recursive: true, mode: 0o700 });
     this.stack = new BackendStack(root, runId);
-    const promise = this.stack.start(config).catch(async () => { await this.stack!.stop().catch(() => {}); this.stack!.phase = "failed"; });
+    this.stack.homeUrlFor = id => this.homeUrl(id);
+    const stack = this.stack;
+    const promise = stack.start(config).catch(async () => { await stack.stop().catch(() => {}); stack.phase = "failed"; })
+      // The course demo's meeting and clients go through the same serialized path as admin actions.
+      .then(() => { if (input.scenario === "demo" && stack.phase === "running") return this.serialize(() => stack.demoScenario()).catch(() => {}); });
     this.startOperation = { id: operationId, promise };
     return { operationId, runId, phase: this.stack.phase };
   }

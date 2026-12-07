@@ -53,6 +53,7 @@
         <div class="bottom-head">
           <div class="tabs" role="tablist">
             <button role="tab" id="tab-logs" aria-selected="true">Logs</button>
+            <button role="tab" id="tab-messages" aria-selected="false">Messages</button>
             <button role="tab" id="tab-console" aria-selected="false">Command Console</button>
           </div>
           <div class="bottom-tools">
@@ -61,6 +62,10 @@
           </div>
         </div>
         <div id="logs-pane" class="pane"><table class="logs"><thead><tr><th>Time</th><th>Lamport</th><th>Source</th><th>Event</th><th>Details</th></tr></thead><tbody id="logs"></tbody></table></div>
+        <div id="messages-pane" class="pane" hidden>
+          <p class="note small" id="messages-summary">Request and reply pairs between the consensus nodes, with the sender's and receiver's Lamport times.</p>
+          <table class="logs"><thead><tr><th>Time</th><th>From</th><th>To</th><th>Message</th><th>Send Lamport</th><th>Receive Lamport</th></tr></thead><tbody id="messages"></tbody></table>
+        </div>
         <div id="console-pane" class="pane" hidden>
           <pre id="console-output" class="console-output">Type help for the supported commands.</pre>
           <form id="console-form" class="console-form"><span aria-hidden="true">&gt;</span><input id="console-input" autocomplete="off" spellcheck="false" maxlength="2000" aria-label="Command"><button type="submit">Run</button></form>

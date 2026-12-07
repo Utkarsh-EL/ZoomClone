@@ -13,6 +13,9 @@ export interface Attachment { id: string; revision: number }
 export interface CaptureLease { revision: number; owner: Attachment | null }
 export interface BrowserOptions {
   address: string; wire?: ControlWire; timeoutMs?: number; maxClients?: number;
+  /** Optional Client Home link (application backend only). Sent only to an
+   * authenticated attachment, because it carries the client's capability. */
+  homeUrl?: string;
   /** Optional production media composition; no credentials enter the page. */
   experimentalMedia?: { bundle: string; handle(peerId: string, request: MediaRequest, ownsCapture: () => boolean): Promise<unknown>; revoke(peerId: string): Promise<void> };
 }
@@ -24,6 +27,7 @@ const same = (a: Attachment | null, b: Attachment) => a?.id === b.id && a.revisi
 export async function serveBrowserAttachment(session: ClientSession, options: BrowserOptions) {
   const url = participantURL(options.address), timeout = participantTimeout(options.timeoutMs ?? 30000);
   const maxClients = options.maxClients ?? 8;
+  if (options.homeUrl !== undefined && !/^http:\/\/127\.0\.0\.1:\d{1,5}\/home#[0-9a-f-]{36}\.[a-f0-9]{64}$/.test(options.homeUrl)) throw new Error("INVALID_HOME_URL");
   if (!Number.isSafeInteger(maxClients) || maxClients < 1 || maxClients > 32) throw new Error("INVALID_ATTACHMENT_BOUNDS");
   const view = session.view(0, 1);
   const wire = options.wire ?? new ControlWire({ clusterId: view.clusterId, nodeId: view.participantId, incarnation: randomUUID() });
@@ -132,7 +136,7 @@ export async function serveBrowserAttachment(session: ClientSession, options: Br
           if (!fields(body, ["version", "action", "token"])) throw new Error("INVALID_REQUEST");
           const attachment = { id: randomUUID(), revision: ++revision };
           identity = { nodeId: packet.nodeId, incarnation: packet.incarnation }; attached.set(socket, attachment);
-          result = { attachment, capture };
+          result = { attachment, capture, ...(options.homeUrl ? { homeUrl: options.homeUrl } : {}) };
         } else {
           if (!record(body.attachment) || !same(body.attachment as unknown as Attachment, ref) || !fields(body.attachment, ["id", "revision"])) throw new Error("STALE_ATTACHMENT");
           if (body.token !== undefined) throw new Error("INVALID_REQUEST");

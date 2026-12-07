@@ -13,7 +13,11 @@ export const ROLES: readonly NodeRole[] = ["discovery", "consensus", "runtime", 
 export interface BackendConfig { discoveryPeers: number; consensusNodes: number; meetingServers: number; mediaServers: number }
 export const LIMITS = { min: 1, max: 5, liveMax: 7 } as const;
 export const DEFAULT_CONFIG: BackendConfig = { discoveryPeers: 4, consensusNodes: 3, meetingServers: 2, mediaServers: 1 };
-export const PRESETS: { id: string; label: string; config: BackendConfig; note: string }[] = [
+export const DEMO_PEOPLE = ["Alice", "Bob", "Charlie", "Outsider"] as const;
+export const DEMO_MEETING_TITLE = "Course Demo";
+/** A preset with `scenario: "demo"` also creates the course demo meeting and joins its four clients. */
+export const PRESETS: { id: string; label: string; config: BackendConfig; note: string; scenario?: "demo" }[] = [
+  { id: "demo", label: "Course Demo", config: DEFAULT_CONFIG, scenario: "demo", note: "Assignment Demo counts, plus a meeting with Alice, Bob, Charlie and Outsider already joined. npm run demo:start opens this." },
   { id: "assignment", label: "Assignment Demo", config: DEFAULT_CONFIG, note: "4 peers for P2P lookup, 3 voters (tolerates 1 failure), a spare meeting server." },
   { id: "resilient", label: "Fault Tolerant", config: { discoveryPeers: 5, consensusNodes: 5, meetingServers: 3, mediaServers: 2 }, note: "5 voters tolerate 2 failures; 2 spare meeting servers." },
   { id: "minimal", label: "Minimal", config: { discoveryPeers: 1, consensusNodes: 1, meetingServers: 1, mediaServers: 1 }, note: "Smallest working backend. No failure tolerance." },
@@ -55,7 +59,8 @@ export interface MeetingRecord {
 }
 export interface ClientRecord {
   id: string; name: string; capability: string; createdAt: string;
-  sessions: { meetingId: string; revision: number; participantId: string | null; displayName: string }[];
+  /** `left` is cached once the journal records a durable leave; a later join of the same meeting gets a new identity. */
+  sessions: { meetingId: string; revision: number; participantId: string | null; displayName: string; left?: boolean }[];
 }
 export interface BackendState {
   version: 1; runId: string; clusterId: string; config: BackendConfig; createdAt: string;

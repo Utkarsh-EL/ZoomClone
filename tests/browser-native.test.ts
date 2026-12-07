@@ -108,6 +108,8 @@ test("native browser reload and CLI retain one identity, pending IDs, inbox and 
       return view.commands.find((c: any) => c.operation.content === "browser pending") as { id: string } | undefined;
     }, 3000);
     await until("pending ID rendered", async () => await evaluate(first, `document.querySelector('#commands').textContent.includes('${browserPending.id}')`) ? true : undefined, 2000);
+    // Pending commands live in the More drawer of the meeting window; open it to review one.
+    await evaluate(first, "document.querySelector('#drawer-more').hidden && document.querySelector('[data-drawer=more]').click()");
     await evaluate(first, `(() => { const d=Array.from(document.querySelectorAll('#commands details')).find(d=>d.textContent.includes('${browserPending.id}')); d.open=true; d.querySelector('summary').focus(); })()`);
     const laterCli = await cli("submit", { operation: { type: "chat", content: "later CLI traffic" } });
     await until("new CLI command rendered", async () => await evaluate(first, `document.querySelector('#commands').textContent.includes('${laterCli.commandId}')`) ? true : undefined, 2000);

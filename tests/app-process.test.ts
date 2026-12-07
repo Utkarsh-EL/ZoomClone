@@ -87,6 +87,25 @@ test("application: fresh backend, concurrent meetings, live membership, failover
     while (Date.now() < deadline) { lookup = await api("lookup", { namespace: "service", name: "coordinators" }).catch(() => undefined); if (lookup?.record?.value?.helpers?.length === 2) break; await delay(500); }
     assert.ok(lookup.owner); assert.equal(lookup.record?.value?.helpers?.length, 2, "republished coordinator hint names the current voters");
 
+    // A lookup traced right after a peer in its path crashes routes around it: the
+    // previous peer is asked again with the dead peer on the failed list.
+    const live = (await api("overview")).discovery.filter((p: any) => p.alive && p.status !== "retired"), from = live[0].name;
+    let probe = "", middle = "";
+    for (let i = 0; i < 64 && !probe; i++) {
+      const t = await api("lookup", { from, namespace: "meeting", name: `probe-${i}` });
+      const hop = t.hops.find((h: any) => h.next && h.next !== from && live.some((p: any) => p.name === h.next)); if (hop) { probe = `probe-${i}`; middle = hop.next; }
+    }
+    assert.ok(probe, "no probe key is forwarded through another peer");
+    const victim = live.find((p: any) => p.name === middle);
+    await api("node", { action: "crash", id: victim.id });
+    const early = await api("lookup", { from, namespace: "meeting", name: probe });
+    assert.ok(early.owner && early.owner !== middle, JSON.stringify(early.hops));
+    // Only dead peers (the crashed one, or the one that left earlier and still sits in stale fingers) are skipped.
+    for (const [i, hop] of early.hops.entries()) if (hop.unreachable) { assert.ok(hop.peer === middle || !live.some((p: any) => p.name === hop.peer), hop.peer); assert.equal(early.hops[i + 1]?.retried, true); }
+    await api("node", { action: "restart", id: victim.id });
+    await until("peer rejoined", o => o.discovery.find((p: any) => p.id === victim.id)?.successors?.length ? o : undefined);
+    await assert.rejects(api("sql", { sql: "WITH d AS (DELETE FROM zoom.inspect_events RETURNING seq) SELECT count(*) FROM d" }), /permission denied|read-only|READ_ONLY/i);
+
     // Meeting server drain: retire the current owner; meetings move; it stops.
     const busy = (await api("overview")).runtimes.find((r: any) => r.owned.length)!;
     await api("node", { action: "remove", id: busy.id });

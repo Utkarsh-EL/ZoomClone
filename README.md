@@ -2,14 +2,17 @@
 
 A distributed meeting system that runs as separate processes on one computer. Three Raft coordinator replicas hold the meeting metadata, four Chord peers provide service discovery, two meeting runtimes compete to own a meeting, PostgreSQL stores meeting state transactionally, and four participant agents join, chat, share a screen in turn and recover from crashes. A mediasoup SFU carries audio and video.
 
-## Application (admin-first, fresh backend)
+## One launcher, one Administration page
+
+There is one backend and one admin UI, the **Administration** page. Two ways in:
 
 ```powershell
-npm run app        # opens Administration → Backend Setup → Start
-npm run app:stop
+npm run demo:start   # the course demo: a backend plus a meeting with Alice, Bob, Charlie and Outsider joined
+npm run app          # Backend Setup: pick a preset (Course Demo is one) or your own counts, then Start
+npm run demo:stop    # same as npm run app:stop
 ```
 
-Choose independent counts of discovery peers, consensus nodes, meeting servers and media servers (1–5 each), then add/remove nodes live, create concurrent meetings from the dashboard or a client's home page, crash/restart/drain any node and use the restricted command console. See the [application guide](docs/application.md).
+From the Administration page you can add and remove nodes live, create concurrent meetings from the dashboard or a client's home page, crash, restart or drain any node, trace Chord lookups, watch Lamport-stamped messages, query PostgreSQL read-only and use the restricted command console. See the [application guide](docs/application.md).
 
 ## Required software
 
@@ -40,22 +43,23 @@ npm run demo:status
 npm run demo:stop
 ```
 
-`demo:start` builds the coordinator and the browser media bundle, starts PostgreSQL and the SFU in Docker, starts every service below, waits until the meeting is ready, and opens one browser page each for Alice, Bob, Charlie and Outsider. The first start builds the SFU image and can take several minutes. Later starts take well under a minute. Add `-- --no-open` to print the page URLs instead of opening them.
+`demo:start` builds the coordinator and the browser media bundle, starts the application supervisor, and starts a fresh backend with the **Course Demo** preset: PostgreSQL and the SFU in Docker, three consensus nodes, four discovery peers, two meeting servers and one media server. It then creates the meeting "Course Demo", joins Alice, Bob, Charlie and Outsider, and opens the Administration page plus one meeting page per client. The first start builds the SFU image and can take several minutes. Later starts take well under a minute. Add `-- --no-open` to print the URLs instead of opening them.
 
-`demo:start` also opens the [Milestone 5 admin dashboard](docs/milestone-5-dashboard.md) (`npm run demo:admin` reopens it). It shows the Raft replicas with their roles, terms and commit indexes, the Raft meeting assignment next to the PostgreSQL owner fence, the Chord ring with hop-by-hop lookups, Lamport-stamped messages between services, a fault and recovery timeline and a read-only SQL panel, with crash and restart buttons for every kind of process.
+Meeting pages connect audio and video by default, so **Unmute** and **Start Video** work right away (the browser asks for permission the first time). **Leave** sends a client back to its Client Home, where it can create or join another meeting.
 
 `demo:status` prints the state of every component:
 
 ```text
-Demo running · ready. State: .local\demo
-Meeting assignment generation 1. Helpers 3/3 · discovery 4/4 · runtimes 2/2 · media listening.
-Raft replica 1: Follower · term 2 · applied 104 · commit 104
-Raft replica 2: Leader · term 2 · applied 105 · commit 105
-Raft replica 3: Follower · term 2 · applied 104 · commit 104
+Application running · run e0a0187c · demo meeting course-demo-8060 generation 1
+Administration: http://127.0.0.1:...
+Raft leader consensus-2 · quorum 3/3 · meetings 1 · clients 4
+consensus-1: Follower · term 2 · applied 2827 · commit 2827
+consensus-2: Leader · term 2 · applied 2828 · commit 2828
+consensus-3: Follower · term 2 · applied 2827 · commit 2827
 Alice: connected · http://127.0.0.1:...
 ```
 
-`demo:stop` drains and stops everything. It keeps the database volume, the Raft logs and the participant journals, so the next `demo:start` resumes the same meeting with the same identities and history. Use `demo:stop` rather than killing the launcher.
+`demo:stop` drains and stops everything. Every start is a fresh backend: identities and history do not carry over a stop and start (the old run's files stay under `.local/app/runs/`). Use `demo:stop` rather than killing the launcher.
 
 The [demo guide](docs/single-computer-demo.md) has the full walkthrough with media, screen sharing and private groups.
 
@@ -64,19 +68,19 @@ The [demo guide](docs/single-computer-demo.md) has the full walkthrough with med
 | Command | What it does |
 | --- | --- |
 | `npm run demo:start` / `demo:status` / `demo:stop` | Start, inspect and stop the whole system. |
-| `npm run demo:open` | Open the participant pages again. |
-| `npm run demo:admin` | Open the admin dashboard again. |
+| `npm run demo:open` | Open the four meeting pages again. |
+| `npm run demo:admin` | Open the Administration page again. |
 | `npm run demo:lookup` | Resolve the coordinator service record through the Chord ring and print the key and the result. |
 | `npm run demo:fail-helper` | Crash the Raft leader. The other two replicas elect a new leader. |
 | `npm run demo:restart-helper` | Restart the crashed replica and wait until it has caught up. |
 | `npm run demo:fail-runtime` | Crash the runtime that owns the meeting. The spare runtime takes over. |
 | `npm run demo:fail-participant -- Bob` | Crash Bob's participant agent. |
 | `npm run demo:restart-participant -- Bob` | Restart Bob with the same identity, history and pending commands. |
-| `npm run demo:new-participant -- Bob` | Give Bob a new identity after he has left the meeting. |
+| `npm run demo:new-participant -- Bob` | Join Bob to the demo meeting again; after he has left it, he gets a new identity. |
 
 ## Services and how to start each one
 
-`demo:start` generates the configuration and credentials and starts all of these. Each one can also be started on its own. Configuration is passed as JSON in an environment variable so that credentials never appear on a command line.
+The application generates the configuration and credentials and starts all of these. Each one can also be started on its own. Configuration is passed as JSON in an environment variable so that credentials never appear on a command line.
 
 | Service | Count in the demo | Start it alone | Configuration reference |
 | --- | --- | --- | --- |
@@ -87,13 +91,13 @@ The [demo guide](docs/single-computer-demo.md) has the full walkthrough with med
 | PostgreSQL | 1 | `node scripts/storage-lab.ts new` (uses `compose.yaml`) | [PostgreSQL fencing](docs/postgresql-fencing.md) |
 | Media SFU | 1 | Built from `services/media/Dockerfile` and started by the demo | [Production media](docs/production-media.md) |
 
-Every process writes JSON lines to `.local/demo/logs/`, one file per process. The coordinator logs record every message sent and received with a wall-clock time and a Lamport timestamp. The participant logs record each status change with its Lamport time.
+Every process writes JSON lines to `.local/app/runs/<run-id>/logs/`, one file per process. The Administration page shows them under **Logs**, and the paired messages between consensus nodes under **Messages**. The coordinator logs record every message sent and received with a wall-clock time and a Lamport timestamp. The participant logs record each status change with its Lamport time.
 
 ## What Milestone 5 adds
 
 | Requirement | Implementation | Where to see it |
 | --- | --- | --- |
-| Replicated dataset | The coordinator metadata (meeting reservations, registered runtimes, which runtime owns each meeting, and the ownership generation) is a replicated state machine on three coordinator processes. Each replica keeps its own durable log and snapshots. | The `Raft replica` rows in `demo:status`. Equal applied indexes mean equal data. |
+| Replicated dataset | The coordinator metadata (meeting reservations, registered runtimes, which runtime owns each meeting, and the ownership generation) is a replicated state machine on three coordinator processes. Each replica keeps its own durable log and snapshots. | The consensus rows in `demo:status` and each consensus node's page in Administration. Equal applied indexes mean equal data. The indexes rise even when idle, because every status read goes through a Raft read barrier and the owner renews about twice a second. |
 | Consistency strategy | Quorum. A change commits only after a majority of replicas have stored it, through Raft leader-based log replication. Reads go through the leader after it confirms it still leads, so they never return stale data. A minority cannot commit. | `services/coordinator`, [Coordinator foundation](docs/coordinator-foundation.md) |
 | Transaction | Every participant command (join, chat, request or release the screen-share turn, private group changes) runs in one PostgreSQL transaction that locks the meeting row, authenticates the sender, returns the stored result if the command ID was already executed, updates the meeting state, appends the event and stores the result. All of it commits or none of it does. Requesting the share turn is a reservation of a single slot with a first-come queue. | `MeetingStore.execute` in `storage/meeting-store.ts`, `tests/storage.test.ts`, `tests/group-storage.test.ts` |
 | Multi-step operation | Giving a meeting to a runtime spans Raft and PostgreSQL in six recorded stages (assigned, created, fenced, intent, active, ready). A coordinator that crashes after any stage resumes from that stage. | `coordination/recovery-controller.ts`, `tests/recovery.test.ts`, [Ownership activation](docs/ownership-activation.md) |
@@ -112,7 +116,7 @@ npm run demo:restart-participant -- Bob
 npm run demo:stop
 ```
 
-One spare runtime supports one runtime crash per start. Stop and start to get the spare back.
+After `demo:fail-runtime`, restart the crashed meeting server from the Administration page (Meeting Servers, then Actions, then Restart). It rejoins as the new spare without disturbing the clients, so you can show a second takeover.
 
 ## The complete system by milestone
 
@@ -132,7 +136,7 @@ Run `npm install` and `npm run build:coordinator` first. Docker must be running 
 
 | Command | Needs | Covers |
 | --- | --- | --- |
-| `npm test` | Node | Unit tests for the clocks, the wire format, Chord, the meeting and group engines, the runtime adapters, the participant session and the demo controls. |
+| `npm test` | Node | Unit tests for the clocks, the wire format, Chord (including lookup traces that route around a crashed peer), the meeting and group engines, the runtime adapters, the participant session and the launcher controls. |
 | `npm run typecheck` | Node | TypeScript checks for source, scripts and tests. |
 | `npm run test:coordinator` | Go | Raft safety regressions, the coordinator suite, and a five-process scenario with a leader crash, an election, snapshot catch-up and a full restart. |
 | `npm run test:storage` | Docker | PostgreSQL transactions, fencing of a stale owner, rollback, and restart. |
@@ -140,12 +144,10 @@ Run `npm install` and `npm run build:coordinator` first. Docker must be running 
 | `npm run test:runtimes` | Go, Docker | The recovery tests plus discovered runtimes, runtime takeover and participant replay as real processes. |
 | `npm run test:groups` | Go, Docker, browser | Four browser sessions with private group publish and subscribe. |
 | `npm run test:browser` | Browser | The participant page controls. |
-| `npm run test:app` | Go, Docker | The full application: a fresh backend with even voters, two concurrent meetings in isolated SFU rooms, takeover, live consensus and discovery membership, server and media drains, close and a fresh relaunch. |
-| `npm run test:admin` | Go, Docker | The admin dashboard against real processes: Raft leader crash and restart, two meeting takeovers, a Chord lookup around a crashed peer, read-only SQL and access control. |
-| `npm run test:demo` | Go, Docker | The demo launcher end to end: start, Chord lookup, runtime failover, leader crash and rejoin, participant crash and restart, stop and resume. |
+| `npm run test:app` | Go, Docker | The full application: a fresh backend with even voters, two concurrent meetings in isolated SFU rooms, takeover, live consensus and discovery membership, a lookup traced around a crashed peer, read-only SQL, server and media drains, close and a fresh relaunch. |
 | `npm run test:media` | Go, Docker, browser | Two-browser capture and playback through the SFU, and media takeover. |
 | `npm run test:consensus` | Go, gcc | The full Raft and coordinator suites under the race detector. |
-| `npm run demo:rehearse` | Go, Docker, browser | The whole demo walkthrough in real browsers with synthetic camera and microphone. |
+| `npm run demo:rehearse` | Go, Docker, browser | The course demo (`demo:start`) in real browsers with synthetic camera and microphone: media connecting by default, chat, the share queue, private groups, runtime takeover, participant crash and restart, leaving back to Client Home and rejoining. |
 
 Recorded results and logs from earlier runs are under `evidence/`.
 

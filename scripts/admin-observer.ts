@@ -179,10 +179,10 @@ export async function traceRoute(call: RouteCall, origin: RoutePeer, ringKey: st
       let record: any;
       try { record = await call(reply.owner.address, { operation: "get", namespace, name: key }); }
       catch { unreachable({ address: reply.owner.address, nodeId: reply.owner.nodeId }, "owner"); continue; }
-      return { hops, owner: name(reply.owner.nodeId), ownerRingId: reply.owner.id ?? null, record: record ?? null, excluded: excluded() };
+      return { hops, owner: name(reply.owner.nodeId), ownerAddress: reply.owner.address as string, ownerRingId: reply.owner.id ?? null, record: record ?? null, excluded: excluded() };
     }
     if (!next) break;
     peer = { address: next.address, nodeId: next.nodeId };
   }
-  return { hops, owner: null, ownerRingId: null, record: null, excluded: excluded() };
+  return { hops, owner: null, ownerAddress: null as string | null, ownerRingId: null, record: null, excluded: excluded() };
 }

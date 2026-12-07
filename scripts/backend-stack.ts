@@ -20,7 +20,10 @@ import { secret, writeJSON } from "./demo-state.ts";
 import { boundedCommand } from "./bounded-command.ts";
 import { ensureMediaImage } from "./media-image.ts";
 import { prepareDemoJournal } from "./demo-journal.ts";
-import { ConnectionDebounce, Timeline, countKinds, feed, lamportCheck, pairMessages, parseRecords, tailLines, type TimelineEntry } from "./admin-observer.ts";
+import { SessionJournal } from "../client/session-journal.ts";
+import { existsSync } from "node:fs";
+import { ConnectionDebounce, Timeline, countKinds, feed, lamportCheck, pairMessages, parseRecords, tailLines, traceRoute, type TimelineEntry } from "./admin-observer.ts";
+import { DEMO_MEETING_TITLE, DEMO_PEOPLE } from "./backend-state.ts";
 import { LIMITS, activeNodes, addNode, meetingCode, newState, saveState, validName, validTitle, validateConfig,
   type BackendConfig, type BackendState, type ClientRecord, type MeetingRecord, type NodeRecord, type NodeRole } from "./backend-state.ts";
 
@@ -338,11 +341,13 @@ export class BackendStack {
     const raft = { leader: leader?.name ?? null, term: leader?.term ?? 0, voters, quorum, reachableVoters, hasQuorum: !!leader && reachableVoters >= quorum, configurationIndex: configuration?.index ?? null, error: raftError };
     const discovery = await Promise.all(this.state.nodes.filter(n => n.role === "discovery").map(async n => {
       const p = this.peers.get(n.id), base = { id: n.id, name: n.name, status: n.status, address: p?.address ?? n.address, alive: !!p?.process.alive };
-      if (!p?.process.alive) return base;
+      // A crashed peer keeps its last known ring position, so the diagram does not move it.
+      if (!p?.process.alive) return { ...base, ringId: this.ringIds.get(n.id) ?? null };
       try {
         const s = await this.discoveryCall(p.address, { operation: "status" });
+        this.ringIds.set(n.id, s.self.id);
         return { ...base, ringId: s.self.id, predecessor: name(s.predecessor?.nodeId), successors: (s.successors ?? []).map((x: any) => name(x.nodeId)), fingers: (s.fingers ?? []).map((x: any) => name(x.nodeId)).filter((x: any) => x !== n.name) };
-      } catch { return { ...base, error: "UNREACHABLE" }; }
+      } catch { return { ...base, ringId: this.ringIds.get(n.id) ?? null, error: "UNREACHABLE" }; }
     }));
     const sql = new Map<string, any>();
     await Promise.all(this.state.meetings.map(async m => { try { sql.set(m.id, await this.store!.observe(m.id)); } catch {} }));
@@ -371,11 +376,12 @@ export class BackendStack {
       let view: any;
       if (p?.process.alive) { try { view = await p.process.request("view", { limit: 1 }); } catch {} }
       return { id: c.id, name: c.name, alive: !!p?.process.alive, joined: !!session, meeting: meeting?.title ?? null, meetingCode: meeting?.code ?? null, displayName: session?.displayName ?? null,
-        connection: p?.process.alive ? view?.connection ?? "starting" : session ? "stopped" : "not joined", cursor: view?.cursor?.seq ?? null, left: !!view?.left, url: p?.process.alive ? p.url : null };
+        connection: p?.process.alive ? view?.connection ?? "starting" : session ? (this.sessionLeft(c, session) ? "left" : "stopped") : "not joined", cursor: view?.cursor?.seq ?? null,
+        left: p?.process.alive ? !!view?.left : !!session && this.sessionLeft(c, session), url: p?.process.alive ? p.url : null, participantId: session?.participantId ?? null };
     }));
     let storage: any = { reachable: false };
     try { await this.inspector!.query("SELECT 1"); storage = { reachable: true }; } catch (e) { storage = { reachable: false, error: e instanceof Error ? e.message : "UNREACHABLE" }; }
-    return { phase: this.phase, runId: this.runId, clusterId: this.state.clusterId, config: this.state.config, raft, consensus, discovery, runtimes, media, meetings, clients, storage,
+    return { phase: this.phase, runId: this.runId, clusterId: this.state.clusterId, config: this.state.config, scenario: this.scenario, raft, consensus, discovery, runtimes, media, meetings, clients, storage,
       recoveryError: this.failure, progress: this.progress, observedAt: new Date().toISOString() };
   }
 
@@ -445,6 +451,41 @@ export class BackendStack {
     this.note("change", `Client ${name} created`);
     return c;
   }
+  /** Supplied by the application server: the private Client Home link handed to a client's meeting page. */
+  homeUrlFor?: (clientId: string) => string;
+  /** The course demo scenario (meeting + four clients) when the Start asked for it. */
+  scenario: { kind: "demo"; status: "creating" | "ready" | "failed"; meetingId: string | null; error: string | null } | null = null;
+  async demoScenario() {
+    this.scenario = { kind: "demo", status: "creating", meetingId: null, error: null };
+    try {
+      this.step(`Course demo: creating "${DEMO_MEETING_TITLE}" and joining ${DEMO_PEOPLE.join(", ")}`);
+      const meeting = await this.createMeeting(DEMO_MEETING_TITLE, "demo");
+      this.scenario.meetingId = meeting.id;
+      for (const name of DEMO_PEOPLE) {
+        const client = this.state.clients.find(c => c.name === name) ?? await this.createClient(name);
+        await this.joinMeeting(client.id, meeting.code, name);
+      }
+      this.scenario.status = "ready";
+      this.step(`Course demo ready: meeting code ${meeting.code}`);
+    } catch (error) {
+      this.scenario.status = "failed"; this.scenario.error = error instanceof Error ? error.message : "DEMO_SCENARIO_FAILED";
+      this.note("fault", `Course demo setup failed: ${this.scenario.error}`);
+      throw error;
+    }
+  }
+  private ringIds = new Map<string, string>();
+  private sessionPath(c: ClientRecord, session: ClientRecord["sessions"][number]) { return join(this.root, "clients", `${c.id}-${session.revision}.sqlite`); }
+  /** Whether this session's journal holds a durable leave. Checked only while its agent is stopped. */
+  private sessionLeft(c: ClientRecord, session: ClientRecord["sessions"][number]) {
+    if (session.left) return true;
+    const path = this.sessionPath(c, session);
+    if (this.clients.get(c.id)?.process.alive || !existsSync(path)) return false;
+    try {
+      const journal = SessionJournal.open(path, { clusterId: this.state.clusterId, meetingId: session.meetingId, name: session.displayName });
+      try { session.left = journal.left; } finally { journal.close(); }
+    } catch { return false; }
+    return !!session.left;
+  }
   async joinMeeting(clientId: string, code: string, displayNameInput: unknown) {
     const c = this.client(clientId), displayName = validName(displayNameInput ?? c.name);
     const metadata = await this.route().call<MetadataState>("read");
@@ -458,6 +499,8 @@ export class BackendStack {
     }
     // A journal stays bound to one meeting/participant forever; another target gets a new revision.
     let session = c.sessions.at(-1);
+    // After a durable leave the old journal is finished: rejoining the same meeting uses a new participant identity.
+    if (session && session.meetingId === md.id && this.sessionLeft(c, session)) session = undefined;
     if (!session || session.meetingId !== md.id) {
       session = { meetingId: md.id, revision: c.sessions.length, participantId: null, displayName }; c.sessions.push(session); await this.save();
     }
@@ -466,13 +509,13 @@ export class BackendStack {
   private async startClient(c: ClientRecord, session: ClientRecord["sessions"][number]) {
     const routes = this.routesForClients(); if (!routes.length) throw new Error("NO_MEETING_SERVER_AVAILABLE");
     await mkdir(join(this.root, "clients"), { recursive: true, mode: 0o700 });
-    const sessionPath = join(this.root, "clients", `${c.id}-${session.revision}.sqlite`);
+    const sessionPath = this.sessionPath(c, session);
     const target = { clusterId: this.state.clusterId, meetingId: session.meetingId, name: session.displayName };
     const participantId = prepareDemoJournal(sessionPath, target, session.participantId);
     if (!session.participantId) { session.participantId = participantId; await this.save(); }
     const process = this.spawn(`client-${c.name.replace(/[^A-Za-z0-9-]/g, "_")}`, "scripts/participant-agent.ts", "ZOOM_PARTICIPANT_CONFIG", {
       sessionPath, target, helpers: this.helperRoutes(), helperToken: this.state.helperToken, discovery: this.discoveryOptions(),
-      routes, helperTimeoutMs: 800, timeoutMs: 5000, intervalMs: 200, browser: { address: "127.0.0.1:0" }, media: { bundlePath: join(projectRoot, ".local", "media-lab.js") } });
+      routes, helperTimeoutMs: 800, timeoutMs: 5000, intervalMs: 200, browser: { address: "127.0.0.1:0", ...(this.homeUrlFor ? { homeUrl: this.homeUrlFor(c.id) } : {}) }, media: { bundlePath: join(projectRoot, ".local", "media-lab.js") } });
     const record: ClientProc = { process, url: "", meetingId: session.meetingId, revision: session.revision }; this.clients.set(c.id, record);
     record.url = (await process.event("participant.started")).browser.url;
     this.note("change", `${c.name} joined ${this.meeting(session.meetingId).title} (journal revision ${session.revision})`);
@@ -486,6 +529,7 @@ export class BackendStack {
       case "restart": {
         if (p?.process.alive) throw new Error("CLIENT_ALREADY_RUNNING");
         const session = c.sessions.at(-1); if (!session) throw new Error("CLIENT_HAS_NOT_JOINED");
+        if (this.sessionLeft(c, session)) throw new Error("CLIENT_LEFT_THE_MEETING_JOIN_AGAIN");
         return this.startClient(c, session);
       }
       case "leave": {
@@ -623,23 +667,10 @@ export class BackendStack {
     const origin = fromId ? peers.find(n => n.id === fromId || n.name === fromId) : peers[0];
     if (!origin) throw new Error("PEER_UNAVAILABLE");
     if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(key)) throw new Error("INVALID_LOOKUP_NAME");
-    const target = discoveryId(this.state.clusterId, namespace, key), hex = target.toString(16).padStart(32, "0");
-    const hops: any[] = []; let address = this.peers.get(origin.id)!.address, nodeId = origin.id;
-    for (let i = 0; i < 16; i++) {
-      let reply: any;
-      try { reply = await this.discoveryCall(address, { operation: "route", key: hex, failed: [] }); }
-      catch { hops.push({ peer: name(nodeId), result: "unreachable" }); break; }
-      const next = reply.candidates?.[0];
-      hops.push({ peer: name(nodeId), owner: reply.owner ? name(reply.owner.nodeId) : null, next: reply.owner ? null : next ? name(next.nodeId) : null });
-      if (reply.owner) {
-        let record: any = null;
-        try { record = await this.discoveryCall(reply.owner.address, { operation: "get", namespace, name: key }); } catch {}
-        return { key, namespace, ringKey: hex, hops, owner: name(reply.owner.nodeId), ownerAddress: reply.owner.address as string, record };
-      }
-      if (!next) break;
-      address = next.address; nodeId = next.nodeId;
-    }
-    return { key, namespace, ringKey: hex, hops, owner: null, ownerAddress: null, record: null };
+    const ringKey = discoveryId(this.state.clusterId, namespace, key).toString(16).padStart(32, "0");
+    // Routes around peers that do not answer, like DiscoveryNode.find (see traceRoute).
+    const trace = await traceRoute((address, body) => this.discoveryCall(address, body), { address: this.peers.get(origin.id)!.address, nodeId: origin.id }, ringKey, namespace, key, name);
+    return { key, namespace, ringKey, ...trace };
   }
   async sql(text: string) { if (!this.inspector) throw new Error("DATABASE_UNAVAILABLE"); return this.inspector.query(text); }
   logSources() {

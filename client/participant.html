@@ -70,6 +70,8 @@
       </section>
       <section id="group-section" class="conversation" aria-labelledby="group-title" hidden>
         <h3 id="group-title" class="sr-only">Private groups</h3>
+        <details id="group-details" class="group-details" open>
+        <summary><span>Group details</span><span class="muted small" id="group-details-hint">Hide</span></summary>
         <div class="group-controls">
           <form id="group-create-form"><label for="group-name">New Group</label><div class="inline-form"><input id="group-name" autocomplete="off" placeholder="Study Group"><button id="group-create" type="submit" disabled>Create</button></div></form>
           <label for="group-select">Group</label><select id="group-select" disabled><option>No groups or invitations yet</option></select>
@@ -78,6 +80,7 @@
           <form id="group-invite-form"><label for="group-invite-person">Invite</label><div class="inline-form"><select id="group-invite-person" disabled></select><button id="group-invite" type="submit" disabled>Invite</button></div></form>
           <p id="group-error" class="notice small" role="alert" hidden></p>
         </div>
+        </details>
         <nav class="history-tools" aria-label="Group history pages"><button id="group-older" disabled>Earlier</button><button id="group-newer" disabled>Newer</button><button id="group-latest" disabled>Latest</button><span id="group-page-status" class="muted small" role="status"></span></nav>
         <ol id="group-history" aria-label="Private group history" tabindex="0"><li class="empty">No downloaded group messages yet.</li></ol>
         <form id="group-form" class="composer"><label id="group-message-label" for="group-input" class="sr-only">Message the selected group</label><textarea id="group-input" rows="2" placeholder="Message Group" aria-describedby="group-help" disabled></textarea><button id="group-send" type="submit" class="send" aria-label="Send to group" disabled>➤</button><span id="group-help" class="muted small">Only group members receive these.</span></form>
