@@ -8,6 +8,7 @@ import { randomUUID } from "node:crypto";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
 import WebSocket from "ws";
+import { build } from "esbuild";
 import { SessionJournal } from "../client/session-journal.ts";
 import { emptyState, evaluate as evaluateCommand } from "../storage/engine.ts";
 import { ClientSession } from "../client/client-session.ts";
@@ -194,10 +195,50 @@ test("native browser reload and CLI retain one identity, pending IDs, inbox and 
     }));
     const controller = new AbortController();
     const running = interactiveSession.run(controller.signal, () => {}, 10);
-    const interactiveServer = await serveBrowserAttachment(interactiveSession, { address: "127.0.0.1:0" });
+    const bundle = (await build({ entryPoints: ["client/media-lab.js"], bundle: true, format: "esm", platform: "browser", write: false })).outputFiles[0].text;
+    const interactiveServer = await serveBrowserAttachment(interactiveSession, { address: "127.0.0.1:0",
+      experimentalMedia: { bundle, async handle() { throw new Error("MEDIA_UNAVAILABLE"); }, async revoke() {} } });
     try {
       const active = await tab(interactiveServer.url); await ready(active);
       await until("resolved session UI", async () => await evaluate(active, "document.querySelector('#session-status').textContent === 'connected'") ? true : undefined, 2000);
+      await until("media UI initialized", async () => await evaluate(active, "!!globalThis.participantMedia") ? true : undefined, 2000);
+      // Exercise the real renderer with browser video tracks, without an SFU.
+      // Matching uses identities even when two participants have the same name.
+      state.members[otherId] = { name: "Taylor", joined: true };
+      await until("second participant tile", async () => await evaluate(active, "document.querySelectorAll('#tiles .tile').length === 2") ? true : undefined, 3000);
+      await evaluate(active, `(() => {
+        participantMedia.disable();
+        const media = participantMedia.media, canvas = document.createElement('canvas');
+        canvas.width = 320; canvas.height = 240; canvas.getContext('2d').fillRect(0, 0, 320, 240);
+        globalThis.cameraTrack = canvas.captureStream(10).getVideoTracks()[0];
+        media.capture.tracks.set('camera', { track: cameraTrack });
+        for (const source of ['camera', 'screen']) {
+          const element = document.createElement('video'); element.srcObject = new MediaStream([cameraTrack]);
+          document.querySelector('#remote-media').append(element);
+          media.consumers.set(source, { source, participantId: '${otherId}', element, close() {} });
+        }
+        media.changed();
+      })()`);
+      assert.equal(await evaluate(active, `document.querySelector('#tiles [data-participant-id="${otherId}"] video') === participantMedia.media.consumers.get('camera').element`), true, "remote camera replaces its participant avatar");
+      assert.equal(await evaluate(active, "document.querySelector('#remote-media video') === participantMedia.media.consumers.get('screen').element && document.querySelectorAll('#remote-media video').length === 1"), true, "screen stays in the screen-sharing area");
+      assert.equal(await evaluate(active, `(() => { const tile = document.querySelector('#tiles [data-participant-id="${interactiveJournal.credential().participantId}"]'); const video = tile.querySelector('video'); return video?.srcObject?.getVideoTracks()[0] === cameraTrack && video.muted && tile.querySelector('.avatar').hidden; })()`), true, "self preview is muted and replaces the avatar");
+      const remoteTile = `document.querySelector('#tiles [data-participant-id="${otherId}"]')`;
+      await evaluate(active, `globalThis.savedCamera = participantMedia.media.consumers.get('camera').element; participantMedia.media.changed()`);
+      assert.equal(await evaluate(active, `${remoteTile}.querySelector('video') === savedCamera`), true, "ordinary renders preserve the playing video element");
+      for (const [width, height] of [[1440, 1000], [390, 844]]) {
+        await cdp("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false }, active);
+        assert.equal(await evaluate(active, "document.documentElement.scrollWidth <= innerWidth"), true, "camera tiles fit the viewport");
+        assert.equal(await evaluate(active, `${remoteTile}.querySelector('video').getBoundingClientRect().width <= ${remoteTile}.getBoundingClientRect().width`), true, "camera fits its tile");
+        if (process.env.ZOOM_UI_EVIDENCE) {
+          const shot = await cdp("Page.captureScreenshot", { format: "png" }, active);
+          await writeFile(join(process.env.ZOOM_UI_EVIDENCE, `camera-${width}.png`), Buffer.from(shot.data, "base64"));
+        }
+      }
+      await evaluate(active, "participantMedia.media.consumers.get('camera').element.remove(); participantMedia.media.consumers.delete('camera'); participantMedia.media.changed()");
+      assert.equal(await evaluate(active, `!${remoteTile}.querySelector('video') && !${remoteTile}.querySelector('.avatar').hidden && document.querySelector('#remote-media video') === participantMedia.media.consumers.get('screen').element`), true, "stopping a remote camera restores only its avatar and keeps the screen share");
+      await evaluate(active, "participantMedia.media.closeTransports(); participantMedia.media.capture.revoke(); participantMedia.media.changed()");
+      assert.equal(await evaluate(active, "[...document.querySelectorAll('#tiles .tile')].every(tile => !tile.querySelector('video') && !tile.querySelector('.avatar').hidden)"), true, "camera shutdown restores initials");
+      delete state.members[otherId];
       await evaluate(active, "document.querySelector('#share-request').click()");
       await until("UI share granted", async () => await evaluate(active, "document.querySelector('#share-status').textContent.includes('Taylor holds') && !document.querySelector('#share-release').disabled") ? true : undefined, 2000);
       const originalShare = state.holder!.requestId;

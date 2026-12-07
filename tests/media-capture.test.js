@@ -255,6 +255,7 @@ test('pending playback cannot hold polling or prevent a failed transport from ex
   t.after(() => controller.dispose());
   const started = controller.enable();
   assert.equal(await Promise.race([started.then(() => 'settled'), new Promise(resolve => setTimeout(() => resolve('blocked'), 40))]), 'settled');
+  assert.equal(media.consumers.get('remote').participantId, 'other', 'camera consumers retain the participant identity for tile placement');
   assert.equal(media.healthy, false);
   for (let i = 0; i < 3; i++) { transports.at(-1).handlers.connectionstatechange('failed'); await controller.tick(); }
   assert.equal(opens, 3); assert.equal(controller.exhausted, true);

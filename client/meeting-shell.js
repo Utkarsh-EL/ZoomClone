@@ -1,5 +1,5 @@
-// Presentation-only shell for the meeting window: drawers, chat channels,
-// participant tiles and elapsed time. It never submits commands itself; every
+// Presentation-only shell for the meeting window: drawers, chat channels
+// and elapsed time. It never submits commands itself; every
 // action still goes through the original controls and ParticipantModel.
 const $ = id => document.getElementById(id);
 const drawers = ["people", "chat", "more"];
@@ -51,25 +51,8 @@ function syncChannels() {
 }
 new MutationObserver(syncChannels).observe($("group-select"), { childList: true, subtree: true, attributes: true });
 
-// Participant tiles from the roster (initials only; real video appears in #remote-media).
-function syncTiles() {
-  const names = [...$("roster").querySelectorAll("li:not(.empty)")].map(li => li.textContent.replace(/\s+/g, " ").trim());
-  const signature = names.join("|");
-  if ($("tiles").dataset.signature === signature) return;
-  $("tiles").dataset.signature = signature;
-  $("tiles").replaceChildren(...names.map(text => {
-    const you = /(\(you\)|You)$/.test(text), name = text.replace(/\s*(\(you\)|You)$/, "").trim();
-    const tile = document.createElement("div"); tile.className = "tile";
-    const avatar = document.createElement("span"); avatar.className = "avatar"; const words = name.split(/\s+/).filter(Boolean); avatar.textContent = (words.length > 1 ? words.map(w => w[0]).join("") : name).slice(0, 2).toUpperCase();
-    const label = document.createElement("span"); label.className = "name"; label.textContent = name + (you ? " (You)" : "");
-    tile.append(avatar, label); return tile;
-  }));
-  document.body.style.setProperty("--tiles", String(Math.max(1, Math.ceil(Math.sqrt(names.length || 1)))));
-}
-new MutationObserver(syncTiles).observe($("roster"), { childList: true, subtree: true, characterData: true });
-
 const started = Date.now();
 setInterval(() => { const s = Math.floor((Date.now() - started) / 1000); $("elapsed").textContent = `In this window for ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; }, 1000);
 // Uncertainty must stay visible: surface it even with drawers closed.
 new MutationObserver(() => { if (!$("uncertainty").hidden) document.body.classList.add("needs-review"); else document.body.classList.remove("needs-review"); }).observe($("uncertainty"), { attributes: true });
-syncTiles(); syncChannels(); showChannel("everyone");
+syncChannels(); showChannel("everyone");

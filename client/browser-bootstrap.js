@@ -23,6 +23,57 @@ try {
     save: (key, value) => sessionStorage.setItem(key, JSON.stringify(value)),
   });
   let timer, stopped = false, wasFollowing = false, participantMedia, leaveRequested = false, returning = false;
+  const tiles = new Map();
+  let selfVideo;
+  function renderTiles() {
+    const members = Object.entries(model.state?.members ?? {}).filter(([, member]) => member.joined);
+    const media = participantMedia?.media, cameras = new Map();
+    for (const consumer of media?.consumers.values() ?? []) {
+      if (consumer.source !== 'camera') continue;
+      cameras.set(consumer.participantId, consumer.element);
+      // Cameras whose roster entry has not arrived stay out of the share area.
+      if (!members.some(([id]) => id === consumer.participantId)) consumer.element.remove();
+    }
+    const track = media?.capture.tracks.get('camera')?.track;
+    if (track?.readyState === 'live' && members.some(([id]) => id === model.view?.participantId)) {
+      if (!selfVideo) {
+        selfVideo = document.createElement('video'); selfVideo.autoplay = true;
+        selfVideo.muted = true; selfVideo.playsInline = true;
+      }
+      if (selfVideo.srcObject?.getVideoTracks()[0] !== track) {
+        selfVideo.srcObject = new MediaStream([track]);
+        void selfVideo.play().catch(() => {});
+      }
+      cameras.set(model.view.participantId, selfVideo);
+    } else if (selfVideo) {
+      selfVideo.remove(); selfVideo.srcObject = null; selfVideo = undefined;
+    }
+    for (const [id, tile] of tiles) if (!members.some(([memberId]) => memberId === id)) {
+      tile.remove(); tiles.delete(id);
+    }
+    for (const [index, [id, member]] of members.entries()) {
+      let tile = tiles.get(id);
+      if (!tile) {
+        tile = document.createElement('div'); tile.className = 'tile'; tile.dataset.participantId = id;
+        const avatar = document.createElement('span'); avatar.className = 'avatar';
+        const label = document.createElement('span'); label.className = 'name';
+        tile.append(avatar, label); tiles.set(id, tile);
+      }
+      const avatar = tile.querySelector('.avatar'), label = tile.querySelector('.name');
+      const name = member.name, words = name.split(/\s+/).filter(Boolean);
+      avatar.textContent = (words.length > 1 ? words.map(word => word[0]).join('') : name).slice(0, 2).toUpperCase();
+      label.textContent = name + (id === model.view?.participantId ? ' (You)' : '');
+      const video = cameras.get(id);
+      for (const old of tile.querySelectorAll('video')) if (old !== video) old.remove();
+      avatar.hidden = !!video;
+      if (video) {
+        video.controls = false; video.setAttribute('aria-label', `${name}'s camera`);
+        if (video.parentNode !== tile) tile.insertBefore(video, label);
+      }
+      if ($('tiles').children[index] !== tile) $('tiles').insertBefore(tile, $('tiles').children[index] ?? null);
+    }
+    document.body.style.setProperty('--tiles', String(Math.max(1, Math.ceil(Math.sqrt(members.length || 1)))));
+  }
   // Application clients return to their Client Home after leaving. The agent
   // stops once the leave is durable, so a closed attachment after this tab
   // asked to leave also counts. Demo participants have no home link.
@@ -127,6 +178,7 @@ try {
     renderMedia();
   }
   function renderMedia() {
+    renderTiles();
     if (!participantMedia) return;
     const controller = participantMedia, media = controller.media, capture = media.capture;
     text('media-status', controller.exhausted ? 'Media unavailable. Automatic retries stopped.' : !controller.enabled ? 'Media is off.' : media.state === 'ready' ? 'Media connected. Sources publish only when started below.' : `Media ${media.state} · rebuild attempt ${controller.attempts} of 3.`);
